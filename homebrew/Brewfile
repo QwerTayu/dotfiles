@@ -2,30 +2,32 @@
 brew "bash"
 # Programmable completion for Bash 4.2+
 brew "bash-completion@2"
+# Incredibly fast JavaScript runtime, bundler, test runner, and package manager
+brew "bun"
 # Command-line tool for getting & setting the default browser
 brew "defaultbrowser"
 # Port of OpenAI's Whisper model in C/C++
 brew "whisper.cpp"
 # Play, record, convert, and stream many audio and video codecs
 brew "ffmpeg-full"
-# Text editor for your terminal: easy, powerful and fast
 # GitHub command-line tool
 brew "gh"
-# Syntax-highlighting pager for git and diff output
 # Quickly rewrite git repository history
 brew "git-filter-repo"
 # Render markdown on the CLI
 brew "glow"
 # CLI for Drive, Gmail, Calendar, Sheets, Docs, Chat, Admin, and more
 brew "googleworkspace-cli"
-# Agent multiplexer that lives in your terminal
 # Review-first terminal diff viewer for agent-authored changesets
 brew "hunk"
-# Simple terminal UI for git commands
+# Mac App Store command-line interface
+brew "mas"
 # Polyglot runtime manager (asdf rust clone)
 brew "mise"
 # Extremely fast Python package installer and resolver, written in Rust
 brew "uv"
+# Generate your Xcode project from a spec file and your folder structure
+brew "xcodegen"
 # Password manager that keeps all passwords secure behind one password
 cask "1password"
 # Command-line interface for 1Password
@@ -86,6 +88,13 @@ cask "swiftbar"
 cask "thebrowsercompany-dia"
 # Open-source code editor
 cask "visual-studio-code"
+mas "GarageBand", id: 682658836
+mas "iMovie", id: 408981434
+mas "Keynote", id: 361285480
+mas "LINE", id: 539883307
+mas "Numbers", id: 361304891
+mas "Pages", id: 361309726
+mas "Xcode", id: 497799835
 vscode "anthropic.claude-code"
 vscode "astro-build.astro-vscode"
 vscode "bierner.emojisense"
