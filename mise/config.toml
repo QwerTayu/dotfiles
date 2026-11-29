@@ -12,3 +12,9 @@ java = "temurin-21"
 "npm:vite-plus" = "latest"
 # Vercel CLI。npm install -g だと node の版を上げたときに消えるので、こちらで入れる
 "npm:vercel" = "latest"
+# hallmark skill の `sloplint --render` が Chrome を動かすのに使う（コマンドのないライブラリ。下の HALLMARK_PUPPETEER で場所を教える）
+# chromium-bidi@157.0.8090-0 は Chromium の中から公開されていて npm の出どころの記録がなく、aube の trust policy に止められるので、この版だけ外す（2026-11-29）
+"npm:puppeteer-core" = { version = "latest", trust_policy_excludes = ["chromium-bidi@157.0.8090-0"] }
+
+[env]
+HALLMARK_PUPPETEER = "{{env.HOME}}/.local/share/mise/installs/npm-puppeteer-core/latest"
