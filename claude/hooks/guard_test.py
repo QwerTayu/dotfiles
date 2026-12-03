@@ -31,6 +31,11 @@ class Heredoc(unittest.TestCase):
         cmd = "python3 - <<'PYEOF_7f3a'\ns = '''\ncat << 'EOF'\nx\nEOF\n'''\nPYEOF_7f3a"
         self.assertIsNone(guard.check_heredoc(cmd))
 
+    def test_mention_in_commit_ok(self):
+        # R2: 本文に区切りが書いてあるだけで、途中で閉じていないものは止めない
+        self.assertIsNone(guard.check_heredoc("git commit -F - <<'EOF'\nheredoc は <<'EOF' で重ねない\nEOF"))
+        self.assertIsNone(guard.check_heredoc("git commit -m \"$(cat <<'EOF'\n<<'EOF' の話\nEOF\n)\""))
+
     def test_bitshift_ok(self):
         self.assertIsNone(guard.check_heredoc("python3 -c 'print(1 << shift)'"))
 
@@ -48,6 +53,17 @@ class Secrets(unittest.TestCase):
         self.assertIsNone(guard.check_secrets("psql postgresql://postgres:postgres@127.0.0.1:54322/postgres"))
         self.assertIsNone(guard.check_secrets("git clone git@github.com:QwerTayu/dotfiles.git"))
 
+    def test_placeholder_ok(self):
+        # R3: ダッシュボードや README の例の値は止めない
+        self.assertIsNone(guard.check_secrets("postgresql://postgres.abc:[YOUR-PASSWORD]@aws-0.pooler.supabase.com:6543/postgres"))
+        self.assertIsNone(guard.check_secrets("mongodb+srv://<user>:<password>@cluster0.example.net/"))
+        self.assertIsNone(guard.check_secrets("https://user:your_password@example.com/"))
+
+    def test_private_key(self):
+        # R7: 見出しの行だけ（説明）は止めず、中身が続くときだけ止める
+        self.assertIsNone(guard.check_secrets("鍵は -----BEGIN OPENSSH PRIVATE KEY----- で始まる"))
+        self.assertIsNotNone(guard.check_secrets("-----BEGIN OPENSSH PRIVATE KEY-----\n" + "b3BlbnNzaC1rZXktdjEAAAAA" * 3))
+
 
 class Herdr(unittest.TestCase):
     def test_core_start(self):
@@ -63,6 +79,15 @@ class Herdr(unittest.TestCase):
     def test_not_hc(self):
         self.assertIsNone(guard.check_herdr("echo hcl; grep hc file", running=lambda: False))
 
+    def test_hc_in_heredoc_body(self):
+        # R8: heredoc の本文の「hc ls」はコマンドではない
+        d = {"tool_name": "Bash", "tool_input": {"command": "cat > x.md <<'MD'\nhc ls で一覧\nMD"}, "cwd": "/"}
+        guard.core_running, saved = (lambda: False), guard.core_running
+        try:
+            self.assertIsNone(guard.decide(d))
+        finally:
+            guard.core_running = saved
+
 
 class Gws(unittest.TestCase):
     def test_tmp(self):
@@ -73,6 +98,20 @@ class Gws(unittest.TestCase):
     def test_repo(self):
         self.assertIsNone(guard.check_gws("gws drive files list --output /tmp/x", "/Users/me/repo"))
         self.assertIsNone(guard.check_gws("cat gws/readme.md", "/tmp"))
+        # R4: パスの途中の tmp では止めない
+        self.assertIsNone(guard.check_gws("gws drive files list", "/Users/me/src/tmp-notes"))
+        self.assertIsNone(guard.check_gws("gws drive files list", "/Users/me/tmp"))
+
+    def test_config_dir(self):
+        # 2026-12-04 に過去のコマンドで当たった形：設定ディレクトリを渡していれば、場所に関係なく止めない
+        self.assertIsNone(guard.check_gws(
+            "cd /tmp/x/scratchpad && GOOGLE_WORKSPACE_CLI_CONFIG_DIR=$HOME/.config/gws-nutfes gws drive files list", "/"))
+        self.assertIsNone(guard.check_gws(
+            "export GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-work; cd /tmp && gws drive files list", "/"))
+
+    def test_second(self):
+        # R5: 2 つ目の gws も見る
+        self.assertIsNotNone(guard.check_gws("gws a; cd /tmp && gws b", "/Users/me/repo"))
 
 
 class Branch(unittest.TestCase):
@@ -88,6 +127,13 @@ class Branch(unittest.TestCase):
         guard.check_branch("git -C /other switch -c x", "/r", main_checkout=lambda p: seen.append(p) or False)
         self.assertEqual(seen, ["/other"])
 
+    def test_second(self):
+        # R5: 2 つ目の switch -c も見る
+        seen = []
+        guard.check_branch("git -C /w switch -c a; git -C /m switch -c b", "/r",
+                           main_checkout=lambda p: seen.append(p) or p == "/m")
+        self.assertEqual(seen, ["/w", "/m"])
+
     def test_not_branch(self):
         self.assertIsNone(guard.check_branch("git switch main", "/r", main_checkout=lambda p: True))
 
@@ -97,16 +143,33 @@ class Brew(unittest.TestCase):
         return {"marp-cli": ["node", "ca-certificates"], "yt-dlp": ["python@3.13", "certifi"],
                 "jq": ["oniguruma"], "maven": ["openjdk"]}.get(name, [])
 
+    def resolve(self, name):
+        return {"python": "python@3.15", "java": "openjdk", "nodejs": "node"}.get(name, name)
+
+    def brew(self, cmd):
+        return guard.check_brew(cmd, deps=self.deps, resolve=self.resolve)
+
+    def test_alias(self):
+        # R1: 別名で入れても見る
+        for n in ("python", "java", "nodejs"):
+            self.assertIsNotNone(self.brew(f"brew install {n}"), n)
+
+    def test_second_and_env(self):
+        # R5: 2 つ目の brew install も見る。R9: VAR=1 brew install も見る
+        self.assertIsNotNone(self.brew("echo\nbrew install yt-dlp && brew install node"))
+        self.assertIsNotNone(self.brew("brew install jq && brew install node"))
+        self.assertIsNotNone(self.brew("HOMEBREW_NO_AUTO_UPDATE=1 brew install node"))
+
     def test_hits(self):
-        self.assertIn("node", guard.check_brew("brew install marp-cli", deps=self.deps))
-        self.assertIn("python@3.13", guard.check_brew("brew install yt-dlp", deps=self.deps))
-        self.assertIn("openjdk", guard.check_brew("brew install maven", deps=self.deps))
-        self.assertIsNotNone(guard.check_brew("brew install node@22", deps=self.deps))
+        self.assertIn("node", guard.check_brew("brew install marp-cli", deps=self.deps, resolve=self.resolve))
+        self.assertIn("python@3.13", guard.check_brew("brew install yt-dlp", deps=self.deps, resolve=self.resolve))
+        self.assertIn("openjdk", guard.check_brew("brew install maven", deps=self.deps, resolve=self.resolve))
+        self.assertIsNotNone(guard.check_brew("brew install node@22", deps=self.deps, resolve=self.resolve))
 
     def test_ok(self):
-        self.assertIsNone(guard.check_brew("brew install jq", deps=self.deps))
-        self.assertIsNone(guard.check_brew("brew install --cask google-chrome", deps=self.deps))
-        self.assertIsNone(guard.check_brew("brew deps marp-cli", deps=self.deps))
+        self.assertIsNone(guard.check_brew("brew install jq", deps=self.deps, resolve=self.resolve))
+        self.assertIsNone(guard.check_brew("brew install --cask google-chrome", deps=self.deps, resolve=self.resolve))
+        self.assertIsNone(guard.check_brew("brew deps marp-cli", deps=self.deps, resolve=self.resolve))
 
 
 class Decide(unittest.TestCase):
