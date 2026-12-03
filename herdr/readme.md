@@ -55,6 +55,17 @@ Personal                     ~/Documents/personal
 `herdr-app do space.new --name <短い名前> --folder <worktree> --focus false` で space にする。
 アプリの space のメニューの「New worktree」でも作れる（作り先は同じ `~/.herdr/worktrees/<repo>/<branch>`）。
 
+## ログアウトするとき
+
+**ログアウトする前に、Herdr アプリを終了して、標準のターミナルアプリで `hc server stop` を打って core を止める。**
+core はログアウトしても終わらず、ログインし直すとアプリがその古い core につなぐ。古い core のターミナルは、消えたログインのセッションにつながったままなので、
+ユーザー名もキーチェーンも引けなくなる（`whoami` が `501`、ssh が「No user exists for uid 501」、git の認証が失敗する）。
+再起動とシャットダウンでは core も止まるので、この準備は要らない。
+
+起きてしまったら、同じく Herdr アプリを終了し、標準のターミナルで `hc server stop` を打ってからアプリを開き直す。
+Claude Code の daemon が古い core の中で起動されていたら、新しいターミナルで `claude daemon stop --any` も打つ。
+Herdr のターミナルで `launchctl managername` が `Aqua` を返せば直っている（2026-12-03）。
+
 ## ペインの並び
 
 TUI のころの `dev-layout`（claude・fresh・lazygit・ターミナルの並び）は作り直していない。
