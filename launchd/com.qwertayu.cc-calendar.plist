@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ログインしたときに cc-calendar（~/.local/bin/cc-calendar）を裏で起動し、落ちたら起動し直す。
+  http://127.0.0.1:18765 で Claude Code のセッションをカレンダーで見られる（127.0.0.1 でしか待ち受けない）。
+  読むのは ~/.claude/projects（~/.claude-tmllab/projects はそこへのリンク）。
+  ログは ~/Library/Logs/cc-calendar.log。止める・起動し直すときは readme の「cc-calendar」を見る。
+  setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qwertayu.cc-calendar</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- plist では ~ や $HOME が使えないので、sh に展開させる。
+         cc-calendar が入っていない Mac では、何もせずに 0 で終わる（KeepAlive で起動し直さない） -->
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>bin="$HOME/.local/bin/cc-calendar"; [ -x "$bin" ] || exit 0; mkdir -p "$HOME/Library/Logs"; export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"; exec "$bin" --no-browser --port 18765 >>"$HOME/Library/Logs/cc-calendar.log" 2>&amp;1</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- 失敗して終わったときだけ起動し直す（ポートがふさがっていたときなども、30 秒おきに試し直す） -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+</dict>
+</plist>
