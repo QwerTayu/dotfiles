@@ -27,7 +27,9 @@
       "Bash(*gws auth export*)",
       "Read(~/.config/gws*/**)",
       "Read(**/client_secret*.json)",
-      "Bash(*share.py submit*)"
+      "Bash(*share.py submit*)",
+      "Bash(cctag-spoke --help*)",
+      "Bash(cctag-spoke -h*)"
     ],
     "ask": [
       "Bash(git push*)",
@@ -126,6 +128,17 @@
           {
             "type": "command",
             "command": "$HOME/dotfiles/claude/hooks/worklog-check.sh"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py"
           }
         ]
       }
