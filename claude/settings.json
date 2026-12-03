@@ -140,6 +140,15 @@
             "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py"
           }
         ]
+      },
+      {
+        "matcher": "mcp__slack-.*__slack_(send_message|schedule_message)|mcp__claude_ai_Gmail__(send_message|reply|forward)|mcp__claude_ai_Google_Calendar__(create_event|update_event|delete_event|respond_to_event)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py"
+          }
+        ]
       }
     ]
   },
