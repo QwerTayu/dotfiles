@@ -24,7 +24,8 @@ dotfiles/
 ├── launchd/
 │   ├── com.qwertayu.brew-check.plist          ~/Library/LaunchAgents/ にコピーして登録する（setup.sh）
 │   ├── com.qwertayu.chrome-window-names.plist 同上
-│   └── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
+│   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
+│   └── com.qwertayu.cc-calendar.plist         同上（ログインしたときに cc-calendar を裏で起動する）
 ├── vscode/
 │   ├── settings.json       → ~/Library/Application Support/Code/User/settings.json
 │   ├── keybindings.json    → ~/Library/Application Support/Code/User/keybindings.json
@@ -300,6 +301,25 @@ Spoke 自体は dotfiles に入れておらず、cctag のリリースから `~/
 launchctl print gui/$(id -u)/com.qwertayu.cctag-spoke | grep -E 'state|pid'   # 動いているか
 launchctl kickstart -k gui/$(id -u)/com.qwertayu.cctag-spoke                 # 起動し直す（Spoke を更新したあとなど）
 launchctl bootout gui/$(id -u)/com.qwertayu.cctag-spoke                      # 止める（次にログインするか setup.sh を実行すると、また動く）
+```
+
+### cc-calendar
+
+[cc-calendar](https://atinfinity.github.io/cc-calendar/ja/) は、Claude Code のセッションをカレンダーで見せる Web UI。
+launchd の `com.qwertayu.cc-calendar` が、ログインしたときに裏で起動し、落ちたら起動し直す。
+ブラウザで http://127.0.0.1:18765 を開いて見る。
+
+- 本体は Brewfile の `uv "cc-calendar"` の行で入る（`uv tool install cc-calendar`）。入っていなければ、このジョブは何もしない。
+- 読むのは `~/.claude/projects`。`~/.claude-tmllab/projects` はそこへのリンクなので、TMLlab のアカウントのセッションも出る。
+- ThorMac から ssh で nida を操作した作業は、ThorMac の claude の記録なので、そのまま出る。
+- 127.0.0.1 でしか待ち受けず、ほかのホスト名宛てのリクエストは断る。認証はない。
+- ログは `~/Library/Logs/cc-calendar.log`。
+- 更新は `uv tool upgrade cc-calendar` のあと、下の「起動し直す」を打つ。
+
+```sh
+launchctl print gui/$(id -u)/com.qwertayu.cc-calendar | grep -E 'state|pid'   # 動いているか
+launchctl kickstart -k gui/$(id -u)/com.qwertayu.cc-calendar                 # 起動し直す（更新したあとなど）
+launchctl bootout gui/$(id -u)/com.qwertayu.cc-calendar                      # 止める（次にログインするか setup.sh を実行すると、また動く）
 ```
 
 ### macOS の設定を変えたいとき
