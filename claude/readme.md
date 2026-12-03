@@ -31,10 +31,14 @@
   - `/login` で 1 つのログイン情報を切り替える方法は、上書きされて戻すたびにログインし直すことになるので使わない。
 - **`~/.claude-tmllab` の中身の多くは、`~/.claude` へのリンク。** `claude.sh` が、TMLlab で起動するたびに張る（足りなければ足す）。
   - リンクするもの: `CLAUDE.md`・`settings.json`・`statusline.sh`・`keybindings.json`・`history.jsonl`（入力の履歴）・`paste-cache`（その中の貼り付けの本文）・
-    `projects`（会話の履歴と memory）・`plans`・`file-history`・`rules`・`skills`・`plugins`・`agents`・`commands`・`output-styles`・`agent-memory`
+    `projects`（会話の履歴と memory）・`plans`・`file-history`・`rules`・`skills`・`plugins`・`agents`・`commands`・`output-styles`・`agent-memory`・
+    `sessions`（動いている claude の名簿）
+  - `sessions` は、claude が起動したときに `<PID>.json` などを書き、終わったら消す名簿で、会話の中身は入っていない。
+    cctag（Slack から claude につなぐ）や claude 同士の連絡（`ListAgents`）は `~/.claude/sessions` しか読まないので、共通にして TMLlab の claude も見えるようにする。
+    ファイル名は PID なのでアカウントの間でぶつからず、claude が消すのは、もう動いていない PID の記録だけ。
   - フォルダのもの（`projects` など）は、`~/.claude` にまだなければ作ってからリンクする。TMLlab の側で先に作られると、分かれてしまうため。
     ファイル（`keybindings.json` など）は、`~/.claude` にあるときだけリンクする。
-  - リンクしないもの: ログイン情報、組織ごとの設定（`policy-limits.json`・`remote-settings.json`）、動いている間の状態（`sessions`・`daemon` など）、キャッシュ
+  - リンクしないもの: ログイン情報、組織ごとの設定（`policy-limits.json`・`remote-settings.json`）、`sessions` 以外の動いている間の状態（`daemon` など）、キャッシュ
   - リンクは、`~/.claude` の先（dotfiles など）まで辿った行き着く先に張る。リンクのリンクにしたとき、TMLlab の claude が設定を書いて、
     `~/.claude/settings.json`（dotfiles へのリンク）をふつうのファイルに置き換えたことがあるため。
   - リンクのはずの所にふつうのファイルがあると、`claude.sh` は警告を出して、そのファイルを残す。
