@@ -90,7 +90,11 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
 | main のチェックアウトで `git switch -c`・`checkout -b` | CLAUDE.md（Herdr アプリ） | 止める |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
+| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にある、変数で読めない | settings の `Bash(rm *)` の代わり（一時の場所の片付けで聞かないように） | 消し先とその場所（git の中か外か）を出して聞く |
+| 確認の画面が出るコマンド（上の 2 つと、settings の ask の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
 - テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
 - フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。
+- guard.py が聞くときは、理由のあとに「このコマンドの中身」として、サブコマンドを数えて日本語で並べる（例：`cd（移動） 1 つ、rm（消す） 1 つ、git commit 1 つ`）。
+- 2026-12-04 に、この 1 週間の Bash（約 7,000 回）に当てて確かめた。止まるのは description のない 47 回と、10 月の事故と同じ形の heredoc 1 回。rm で聞くのは約 100 回（前は rm を全部聞いていた）。

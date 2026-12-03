@@ -233,6 +233,130 @@ def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
     return None
 
 
+# ---------- コマンドを分ける ----------
+
+SEP = re.compile(r"&&|\|\||[;|&\n]")
+ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(\S*)")
+
+
+def subcommands(cmd: str) -> list[list[str]]:
+    """複合コマンドを、サブコマンドごとの語の並びに分ける（引用符の中の区切りまでは見ない、おおまかなもの）。"""
+    out = []
+    for part in SEP.split(cmd):
+        words = part.strip().lstrip("(").split()
+        if words:
+            out.append(words)
+    return out
+
+
+def expand(s: str, env: dict) -> str:
+    s = s.strip("'\"")
+    s = re.sub(r"^~(?=/|$)", os.path.expanduser("~"), s)
+    return re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?",
+                  lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), s)
+
+
+# ---------- rm の消し先 ----------
+# settings の Bash(rm *) の代わり：消し先が一時の場所なら聞かず、それ以外なら消し先を並べて聞く（2026-12-04）
+
+SAFE_RM = [r"^(?:/private)?/tmp(?:/|$)", r"^(?:/private)?/var/folders/", r"/scratchpad(?:/|$)",
+           r"/\.claude/worktrees/agent-[^/]+(?:/|$)"]
+
+
+def in_git(path: str) -> bool:
+    p = path
+    while p and not os.path.isdir(p):
+        p = os.path.dirname(p)
+    r = subprocess.run(["git", "-C", p or "/", "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
+    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものは入れない。"""
+    env, cur, out = {}, cwd or "/", []
+    for words in subcommands(cmd):
+        while words and ASSIGN.fullmatch(words[0]):
+            k, v = ASSIGN.fullmatch(words[0]).groups()
+            env[k] = expand(v, env)
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "cd" and len(words) > 1:
+            cur = os.path.normpath(os.path.join(cur, expand(words[1], env)))
+        if os.path.basename(words[0]) != "rm":
+            continue
+        for a in words[1:]:
+            if a.startswith("-"):
+                continue
+            p = expand(a, env)
+            if "$" in p:
+                out.append((a, "変数の中身が読めない"))
+                continue
+            p = os.path.normpath(os.path.join(cur, p))
+            if any(re.search(s, p) for s in SAFE_RM):
+                continue
+            out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
+    return out
+
+
+def check_rm(cmd: str, cwd: str) -> str | None:
+    targets = rm_targets(cmd, cwd)
+    if not targets:
+        return None
+    return "消すもの：" + "、".join(f"{p}（{why}）" for p, why in targets)
+
+
+# ---------- 確認の画面に出す説明 ----------
+
+LABELS = {"rm": "消す", "mkdir": "フォルダを作る", "cd": "移動", "cp": "写す", "mv": "動かす・名前を変える",
+          "python3": "Python を動かす", "python": "Python を動かす", "cat": "読む・書き出す", "echo": "出す",
+          "ls": "一覧", "grep": "探す", "sed": "置き換える・読む", "head": "読む", "tail": "読む"}
+
+
+KEYWORDS = {"for", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case", "esac", "in", "true", "false"}
+
+
+def summarize(cmd: str) -> str:
+    """サブコマンドを数えて、日本語で並べる（例：git commit 1 つ、rm（消す）1 つ）。"""
+    counts = {}
+    other = 0
+    for words in subcommands(cmd):
+        while words and ASSIGN.fullmatch(words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        head = os.path.basename(words[0])
+        # 引用符の中で分かれた切れ端や、シェルの予約語は、コマンド名として数えない
+        if not re.fullmatch(r"[a-z][a-z0-9._+-]*", head) or head in KEYWORDS:
+            other += 1
+            continue
+        if head in ("git", "brew", "gh", "npm", "uv", "mise") and len(words) > 1:
+            sub = next((w for w in words[1:] if not w.startswith("-") and "/" not in w), "")
+            name = f"{head} {sub}".strip()
+        else:
+            name = head + (f"（{LABELS[head]}）" if head in LABELS else "")
+        counts[name] = counts.get(name, 0) + 1
+    text = "、".join(f"{k} {v} つ" for k, v in counts.items())
+    return text + (f"（ほかに読み取れない部分 {other} か所）" if other else "")
+
+
+# ---------- 説明（description）のないコマンド ----------
+
+# settings.json の ask に当たり、確認の画面が出るコマンド
+ASK_RULES = re.compile(CMD + r"(?:git\s+(?:-C\s+\S+\s+)?push|gh\s+(?:pr|issue)\s+(?:create|merge|comment|review|close))\b")
+
+
+def needs_description(inp: dict, cmd: str, asking: bool) -> str | None:
+    """確認の画面が出るコマンドに、説明がなければ止める。画面が出ないコマンドは見ない
+    （メインのセッションでも 5% ほど説明がなく、全部に求めると打ち直しが増えるため。2026-12-04）。"""
+    if (inp.get("description") or "").strip():
+        return None
+    if asking or ASK_RULES.search(cmd):
+        return ("Bash の description（何をするコマンドかの説明）がない。確認の画面には description が出るので、"
+                "ユーザーが判断できるよう、日本語で description を付けて打ち直す。")
+    return None
+
+
 # ---------- 判定 ----------
 
 def decide(d: dict) -> tuple[str, str] | None:
@@ -253,9 +377,12 @@ def decide(d: dict) -> tuple[str, str] | None:
             r = check()
             if r:
                 return "deny", r
-        r = check_brew(body_free)
+        asks = [r for r in (check_brew(body_free), check_rm(body_free, cwd)) if r]
+        r = needs_description(inp, body_free, bool(asks))
         if r:
-            return "ask", r
+            return "deny", r
+        if asks:
+            return "ask", "　".join(asks) + "\n　このコマンドの中身：" + summarize(body_free)
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)

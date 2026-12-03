@@ -172,6 +172,60 @@ class Brew(unittest.TestCase):
         self.assertIsNone(guard.check_brew("brew deps marp-cli", deps=self.deps, resolve=self.resolve))
 
 
+class Rm(unittest.TestCase):
+    # 2026-12-04 に確認の画面が出た、レビュー役のコマンドの形
+    SCREEN = ("S=/private/tmp/claude-501/x/scratchpad; rm -rf $S/r && mkdir $S/r && git -C $S/r init -q && "
+              "git -C $S/r commit -q --allow-empty -m i && cd /Users/me/dotfiles && python3 -I -B $S/probe.py; "
+              "brew info --json java 2>/dev/null | python3 -c 'import json'")
+
+    def bash(self, cmd, desc="説明"):
+        return guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": desc}, "cwd": "/Users/me"})
+
+    def test_scratchpad_not_asked(self):
+        self.assertIsNone(self.bash(self.SCREEN))
+
+    def test_no_description_without_prompt_ok(self):
+        # 確認の画面が出ないコマンドは、説明がなくても止めない
+        self.assertIsNone(self.bash(self.SCREEN, desc=""))
+
+    def test_no_description_with_prompt(self):
+        for cmd in ("rm -rf ~/x", "git push origin main", "cd r && git -C . push", "gh pr create --fill"):
+            r = self.bash(cmd, desc="")
+            self.assertEqual(r[0], "deny", cmd)
+            self.assertIn("description", r[1])
+
+    def test_outside_asked_with_summary(self):
+        r = self.bash("cd ~/Documents && rm -rf foo && ls")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("Documents/foo", r[1])
+        self.assertIn("rm（消す） 1 つ", r[1])
+
+    def test_unknown_var_asked(self):
+        r = self.bash("rm -rf $UNSET_DIR_X/y")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("変数の中身が読めない", r[1])
+
+    def test_git_rm_not_rm(self):
+        self.assertIsNone(self.bash("git rm -q old.txt"))
+
+    def test_ask_needs_description(self):
+        self.assertEqual(self.bash("rm ~/x", desc="")[0], "deny")
+
+
+class Summary(unittest.TestCase):
+    def test_summarize(self):
+        s = guard.summarize(Rm.SCREEN)
+        self.assertIn("git init 1 つ", s)
+        self.assertIn("brew info 1 つ", s)
+        self.assertIn("rm（消す） 1 つ", s)
+
+    def test_fragments(self):
+        s = guard.summarize("sed -n '1,+2p' f; for x in a; do echo $x; done")
+        self.assertNotIn("+2p", s)
+        self.assertNotIn("for", s)
+        self.assertIn("読み取れない", s)
+
+
 class Decide(unittest.TestCase):
     def test_write_secret(self):
         d = {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": f"KEY={FAKE_ANT}"}}
