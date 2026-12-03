@@ -23,7 +23,8 @@ dotfiles/
 │   └── gws.sh              → ~/.local/bin/gws（mise exec を通して gws を呼び、ディレクトリの mise.local.toml で Google アカウントを分ける）
 ├── launchd/
 │   ├── com.qwertayu.brew-check.plist          ~/Library/LaunchAgents/ にコピーして登録する（setup.sh）
-│   └── com.qwertayu.chrome-window-names.plist 同上
+│   ├── com.qwertayu.chrome-window-names.plist 同上
+│   └── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
 ├── vscode/
 │   ├── settings.json       → ~/Library/Application Support/Code/User/settings.json
 │   ├── keybindings.json    → ~/Library/Application Support/Code/User/keybindings.json
@@ -278,6 +279,24 @@ Claude Code の skill は別に更新する。
 ```sh
 gh skill update --all     # claude/skills.txt から入れた skill（--dry-run で確認だけ）
 ./setup-agent-skills.sh   # Herdr アプリと herdr-core の skill を、今の版で書き出し直す
+```
+
+### cctag の Spoke
+
+cctag の Spoke（`~/.local/bin/cctag-spoke`）は、launchd の `com.qwertayu.cctag-spoke` が、ログインしたときに裏で起動する。
+落ちたら起動し直す。ターミナルで `cctag-spoke` を打つ必要はない。
+Spoke 自体は dotfiles に入れておらず、cctag のリリースから `~/.local/bin` に置く。入っていなければ、このジョブは何もしない。
+
+- 設定とトークンは、Spoke が `~/.config/cctag/config.env` から自分で読む。plist には書かない。
+- launchd から起動するので、claude の環境変数（`CLAUDE_CONFIG_DIR` など）を受け継がない。
+- ログは `~/Library/Logs/cctag-spoke.log`。
+- Spoke は 1 つしか動かせない（`~/.cctag/spoke-*.lock`）。ジョブが動いている間にターミナルで `cctag-spoke` を打つと、そちらは起動できない。
+- herdr-core は Spoke が起動しない。Herdr アプリを開くまでは、Slack で `@cctag connect` を送っても、herdr-core が動いていないと返る。
+
+```sh
+launchctl print gui/$(id -u)/com.qwertayu.cctag-spoke | grep -E 'state|pid'   # 動いているか
+launchctl kickstart -k gui/$(id -u)/com.qwertayu.cctag-spoke                 # 起動し直す（Spoke を更新したあとなど）
+launchctl bootout gui/$(id -u)/com.qwertayu.cctag-spoke                      # 止める（次にログインするか setup.sh を実行すると、また動く）
 ```
 
 ### macOS の設定を変えたいとき

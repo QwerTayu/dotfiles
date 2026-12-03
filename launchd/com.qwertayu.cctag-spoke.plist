@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ログインしたときに cctag の Spoke（~/.local/bin/cctag-spoke）を裏で起動し、落ちたら起動し直す。
+  設定とトークンは、Spoke が ~/.config/cctag/config.env から自分で読む（ここには書かない）。
+  launchd から起動するので、claude や herdr-core の環境変数（CLAUDE_CONFIG_DIR など）を受け継がない。
+  ログは ~/Library/Logs/cctag-spoke.log。止める・起動し直すときは readme の「cctag の Spoke」を見る。
+  setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qwertayu.cctag-spoke</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- plist では ~ や $HOME が使えないので、sh に展開させる。
+         cctag-spoke が入っていない Mac では、何もせずに 0 で終わる（KeepAlive で起動し直さない） -->
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>bin="$HOME/.local/bin/cctag-spoke"; [ -x "$bin" ] || exit 0; mkdir -p "$HOME/Library/Logs"; export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"; exec "$bin" >>"$HOME/Library/Logs/cctag-spoke.log" 2>&amp;1</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- 失敗して終わったときだけ起動し直す。別の Spoke が動いていて排他ロックで終わったときも、30 秒おきに試し直す -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+</dict>
+</plist>
