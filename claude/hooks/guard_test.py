@@ -226,6 +226,50 @@ class Summary(unittest.TestCase):
         self.assertIn("読み取れない", s)
 
 
+class Explain(unittest.TestCase):
+    """settings の ask に当たる操作の、確認の画面の説明（2026-12-04）"""
+
+    def setUp(self):
+        import subprocess, tempfile
+        self.tmp = tempfile.mkdtemp()
+        sh = lambda *a, cwd=self.tmp: subprocess.run(a, cwd=cwd, capture_output=True, text=True, check=True)
+        sh("git", "init", "-q", "--bare", "-b", "main", "origin.git")
+        sh("git", "clone", "-q", "origin.git", "repo")
+        self.repo = self.tmp + "/repo"
+        r = lambda *a: sh(*a, cwd=self.repo)
+        r("git", "commit", "-q", "--allow-empty", "-m", "init")
+        r("git", "push", "-q", "-u", "origin", "main")
+        r("git", "commit", "-q", "--allow-empty", "-m", "一つ目\n\nCo-Authored-By: Claude <x@example.com>")
+        r("git", "commit", "-q", "--allow-empty", "-m", "二つ目")
+
+    def test_push_lists_commits(self):
+        s = guard.explain_push("git push", self.repo)
+        self.assertIn("repo の main を push する（origin/main へ）", s)
+        self.assertIn("コミット 2 件、うち Co-Authored-By 付き 1 件", s)
+        self.assertIn("一つ目", s)
+
+    def test_push_new_branch_and_force(self):
+        s = guard.explain_push("git push --force -u origin feat", self.repo)
+        self.assertIn("origin/feat（新しいブランチ）へ", s)
+        self.assertIn("強制 push", s)
+
+    def test_push_delete(self):
+        self.assertIn("リモートのブランチ feat を消す", guard.explain_push("git push origin --delete feat", self.repo))
+
+    def test_gh(self):
+        self.assertIn("PR を作る：「題」（main へ）", guard.explain_gh('gh pr create --title "題" --base main'))
+        self.assertIn("PR 11 をマージする --merge", guard.explain_gh("gh pr merge 11 --merge"))
+        self.assertIn("通知が飛ぶ", guard.explain_gh('gh issue comment 3 --body "見ました"'))
+        self.assertIn("gh pr merge 1 つ", guard.summarize("gh pr merge 11 --merge"))
+
+    def test_mcp(self):
+        r = guard.decide({"tool_name": "mcp__slack-tmllab__slack_send_message",
+                          "tool_input": {"channel_id": "C1", "text": "明日の資料です"}})
+        self.assertEqual(r[0], "ask")
+        self.assertIn("text: 明日の資料です", r[1])
+        self.assertIsNone(guard.decide({"tool_name": "mcp__slack-tmllab__slack_read_channel", "tool_input": {}}))
+
+
 class Decide(unittest.TestCase):
     def test_write_secret(self):
         d = {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": f"KEY={FAKE_ANT}"}}
