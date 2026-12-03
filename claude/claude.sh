@@ -9,8 +9,9 @@ LAB="$HOME/.claude-tmllab"
 # ~/.claude-tmllab から ~/.claude へリンクするもの。ログイン情報・組織ごとの設定（policy-limits など）・動いている間の状態は入れない
 # SHARED_DIRS は、~/.claude にまだなければ作ってからリンクする（TMLlab の側で先に作られて、分かれてしまわないように）
 # history.jsonl の貼り付けは本文を paste-cache に置くので、2 つはそろえて共通にする
+# sessions（動いている claude の名簿）は、cctag や claude 同士の連絡が ~/.claude/sessions しか見ないので、例外として共通にする
 SHARED=(CLAUDE.md settings.json statusline.sh keybindings.json history.jsonl)
-SHARED_DIRS=(rules skills plugins projects file-history paste-cache plans agents commands output-styles agent-memory)
+SHARED_DIRS=(rules skills plugins projects file-history paste-cache plans agents commands output-styles agent-memory sessions)
 
 # worktree（~/.herdr/worktrees/...）の中なら、元のリポジトリの同じサブフォルダの設定を読む（ふつうのリポジトリの中では、今いるフォルダのまま）
 dir=$PWD
