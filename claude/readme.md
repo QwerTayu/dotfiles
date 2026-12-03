@@ -70,3 +70,31 @@
 1. `~/Documents/nutmeg` など、TMLlab のフォルダで `claude` を起動する。
 2. `/login` を打ち、TMLlab のアカウントで入る。ログイン情報は `~/.claude-tmllab` の側に入り、個人のログイン情報は変わらない。
 3. `/status` で組織を、`/mcp` で claude.ai のコネクタが出ているかを見る。
+
+## フック
+
+settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の main のチェックアウト（`~/dotfiles`）を指すので、worktree で直したものはマージするまで効かない。
+
+| フック | スクリプト | すること |
+|---|---|---|
+| PreToolUse（Bash・Write・Edit） | `guard.py` | 決まりに反するコマンドを打つ前に止める（下の表） |
+| Stop | `worklog-check.sh` | 記録していないターンでファイルを書き換えたかコミットしていたら、工数の記録を 1 回促す |
+
+`guard.py` が見るもの。決まりの文（CLAUDE.md・`~/.claude/rules/mistakes.md`）は残し、フックは読み落としたときの備えにする。
+
+| 見るもの | 決まり | 当たったら |
+|---|---|---|
+| heredoc の本文に同じ区切りの heredoc があるか、区切りの行が多すぎるか | mistakes.md（2026-10-17 に `~/.gitconfig.local` を上書きした） | 止める |
+| API キー・トークン・秘密鍵・パスワード入りの URL（Bash・Write・Edit） | mistakes.md（秘密の値をコマンドに通さない） | 止める |
+| `herdr-core hold` を打つ、core が動いていないのに `hc` を打つ | CLAUDE.md（Herdr アプリ） | 止める |
+| `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
+| main のチェックアウトで `git switch -c`・`checkout -b` | CLAUDE.md（Herdr アプリ） | 止める |
+| `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
+| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にある、変数で読めない | settings の `Bash(rm *)` の代わり（一時の場所の片付けで聞かないように） | 消し先とその場所（git の中か外か）を出して聞く |
+| 確認の画面が出るコマンド（上の 2 つと、settings の ask の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
+
+- テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
+- テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
+- フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。
+- guard.py が聞くときは、理由のあとに「このコマンドの中身」として、サブコマンドを数えて日本語で並べる（例：`cd（移動） 1 つ、rm（消す） 1 つ、git commit 1 つ`）。
+- 2026-12-04 に、この 1 週間の Bash（約 7,000 回）に当てて確かめた。止まるのは description のない 47 回と、10 月の事故と同じ形の heredoc 1 回。rm で聞くのは約 100 回（前は rm を全部聞いていた）。
