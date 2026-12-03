@@ -16,7 +16,7 @@
 
 - Python は uv で管理する。`python3` は uv の Python（`~/.local/bin/python3`）で、Homebrew の Python は入れない。更新は `uv python upgrade`。
 - Python 製の CLI は `uv tool install` で入れる。`brew bundle dump` で Brewfile に `uv "..."` の行として書き出され、新しい Mac では `brew bundle` が入れる。
-- `brew install` する前に `brew deps <名前> | grep '^python@'` で確かめる。Homebrew の Python が依存で入るなら、入れる前にユーザーに伝え、uv tool で入れられないかを提案する。
+- `brew install` する前に `brew deps <名前> | grep -E '^(python@|node|openjdk)'` で確かめる。Python（uv で管理）・node と java（mise で管理）が依存で入るなら、入れる前にユーザーに伝え、uv tool や mise の `npm:` で入れられないかを提案する（PreToolUse フック `claude/hooks/guard.py` も確かめて聞く）。
 
 # gws
 
