@@ -28,8 +28,8 @@
       "Read(~/.config/gws*/**)",
       "Read(**/client_secret*.json)",
       "Bash(*share.py submit*)",
-      "Bash(cctag-spoke --help*)",
-      "Bash(cctag-spoke -h*)"
+      "Bash(*cctag-spoke --help*)",
+      "Bash(*cctag-spoke -h*)"
     ],
     "ask": [
       "Bash(git push*)",
@@ -42,7 +42,6 @@
       "Bash(git stash clear*)",
       "Bash(git branch -D*)",
       "Bash(git branch --delete --force*)",
-      "Bash(rm *)",
       "Bash(gh pr create*)",
       "Bash(gh pr merge*)",
       "Bash(gh pr comment*)",
