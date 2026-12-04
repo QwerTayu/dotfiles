@@ -489,6 +489,14 @@ class TempPush(unittest.TestCase):
             self.assertEqual(r[0], "ask")
         self.assertFalse(self.asks(f'cd {self.tmp}/w && git -C "$PWD" push origin main', "/"))
 
+    def test_conditional_assign(self):
+        # if の中や && の後ろの代入は、飛ばされることがある
+        hub, w = self.tmp + "/hub", self.tmp + "/w"
+        self.assertTrue(self.asks(f"if true; then D={hub}; else D={w}; fi; cd $D && git push origin main", "/"))
+        self.assertTrue(self.asks(f'D={hub}; [ -n "$X" ] && D={w}; git -C $D push', "/"))
+        self.assertFalse(self.asks(f"D={w}; git -C $D push", "/"))
+        self.assertEqual(guard.rm_targets("if a; then D=/Users/x/y; else D=/tmp/x; fi; rm -r $D", "/"), [("$D", "変数の中身が読めない")])
+
     def test_branch_in_temp(self):
         # 一時の場所の試しのリポジトリでは、worktree にせずブランチを切ってよい
         self.assertIsNone(guard.check_branch("git switch -c feat", self.tmp + "/w"))

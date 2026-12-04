@@ -407,14 +407,17 @@ class Shell:
                 break
             words = words[1:]
         env = dict(self.env)
+        names = []
         while words:
             m = ASSIGN.fullmatch(words[0][0])
             if not m or (words[0][1] is not None and words[0][1] <= len(m.group(1))):
                 break
+            names.append(m.group(1))
             env[m.group(1)] = "$" + m.group(1) if m.group(2) else m.group(3)
             words = words[1:]
         if not words:
-            self.env = env
+            for name in names:
+                self.assign(name, env[name])
             return
         texts = unwrap([w for w, _ in words], env)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
@@ -422,6 +425,12 @@ class Shell:
         self.effects(c, holder)
         ok = {"cd": self.sure, "mkdir": has_flag(texts[1:], "p", "--parents"), "rm": has_flag(texts[1:], "f", "--force")}
         self.shaky = self.shaky or not ok.get(c.name, c.name in BENIGN)
+
+    def assign(self, name: str, val: str):
+        """if の中や && の後ろの代入は、飛ばされることがある。前と値が変わるなら、読めない変数として扱う。"""
+        old = self.env.get(name, os.environ.get(name))
+        maybe = self.block > 0 or self.link in ("&&", "||")
+        self.env[name] = "$" + name if maybe and old not in (None, val) else val
 
     def exists(self, p: str) -> bool:
         r = self.root
@@ -450,7 +459,10 @@ class Shell:
             for a in args:
                 m = ASSIGN.fullmatch(a)
                 if m:
-                    self.env[m.group(1)] = m.group(3)
+                    self.assign(m.group(1), m.group(3))
+        elif c.name == "unset":
+            for a in positional(args):
+                self.env[a] = "$" + a
         elif c.name == "read":
             for a in positional(args, "adnNptu"):
                 self.env[a] = "$" + a
