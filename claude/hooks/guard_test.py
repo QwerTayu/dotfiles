@@ -377,6 +377,22 @@ class Explain(unittest.TestCase):
         self.assertIn("（題の指定なし）", guard.explain_gh("gh pr create --base main"))
         self.assertIn("gh pr merge 1 つ", guard.summarize("gh pr merge 11 --merge"))
 
+    def test_more_forms(self):
+        # 確認の画面の説明が足りない・ずれていた書き方
+        self.r("git", "push", "-q", "origin", "main:feat2")
+        self.assertIn("origin/feat2 へ）", self.push("git push origin HEAD:refs/heads/feat2"))
+        self.assertIn("ブランチ feat2 を消す", self.push("git push origin :refs/heads/feat2"))
+        self.assertIn("--prune", self.push("git push --prune origin main"))
+        self.assertIn("送らない", self.push("git push -n"))
+        gh = guard.explain_gh
+        self.assertIn("PR 1 をマージする（squash・ブランチを消す）", gh("gh pr merge 1 -s -d"))
+        self.assertIn("PR 1 をマージする（squash・ブランチを消す）", gh("gh pr merge -sd 1"))
+        self.assertIn("PR feat をマージする（マージコミット）", gh("gh pr merge feat --merge"))
+        self.assertIn("PR 3 を閉じる（ブランチを消す）", gh("gh pr close 3 -d"))
+        self.assertIn("issue を作る：「x」。本文：「y」", gh("gh issue create -t x -m 3 -b y"))
+        self.assertIn("issue 5 にコメントする", gh("gh issue comment -b 3 5"))
+        self.assertIn("本文は標準入力", gh("gh pr comment 3 --body-file - <<'EOF'\nx\nEOF"))
+
     def test_mcp(self):
         # R8：引数名をツールごとに当てにせず、渡されたものを全部出す（宛先などを先に）
         r = guard.decide({"tool_name": "mcp__slack-tmllab__slack_send_message",

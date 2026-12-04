@@ -1070,7 +1070,10 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
         repo = os.path.basename(os.path.dirname(common) if common.endswith("/.git") else common)  # worktree でも元の名前
         pos, flags = push_args(args)
         force = bool(flags & {"-f", "--force", "--force-with-lease"})
-        note = ("。強制 push（リモートの履歴を書き換える）" if force else "") + note
+        note = ("。強制 push（リモートの履歴を書き換える）" if force else "") + (
+            "。手元にないリモートのブランチを消す（--prune）" if "--prune" in flags else "") + note
+        if flags & {"-n", "--dry-run"}:
+            note += "。試しに打つだけで、送らない（--dry-run）"
         whole = next((w for f, w in (("--mirror", "リポジトリをまるごと（mirror）"), ("--all", "ブランチを全部"),
                                      ("--branches", "ブランチを全部")) if f in flags), None)
         if whole:
@@ -1112,7 +1115,7 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
                 parts.append(f"{repo} を {remote} へ push する（どのブランチか読み取れない：{spec}）{plus}{note}")
                 continue
             src, _, dst = spec.partition(":")
-            dst = dst or src
+            dst = re.sub("^refs/heads/", "", dst or src)
             src = current if src == "HEAD" else src
             dst = current if dst == "HEAD" else dst
             if not src:
@@ -1159,7 +1162,25 @@ def body_of(words: list[str], body: tuple, file: tuple) -> str | None:
     if b:
         return f"本文：「{preview(b)}」"
     f = flag(words, *file)
+    if f in ("-", "/dev/stdin"):
+        return "本文は標準入力（heredoc など。読み取らない）"
     return f"本文はファイル {f}" if f else None
+
+
+# gh の、値を取るオプション（これ以外の 1 文字は、まとめて書ける）
+GH_VALUES = {"create": "tbFBHalmprTR", "new": "tbFBHalmprTR", "merge": "tbFAR", "comment": "bFR", "review": "bFR", "close": "cR"}
+GH_LONG = ("--body", "--body-file", "--title", "--subject", "--comment", "--repo", "--reason", "--author-email", "--match-head-commit")
+
+
+def split_short(words: list[str], values: str) -> list[str]:
+    """-sd を -s -d に分ける。値を取るものが混ざっていたら分けない。"""
+    out = []
+    for w in words:
+        if re.fullmatch(r"-[A-Za-z]{2,}", w) and not set(w[1:]) & set(values):
+            out += ["-" + ch for ch in w[1:]]
+        else:
+            out.append(w)
+    return out
 
 
 def gh_parts(c: Cmd) -> tuple[list[str], list[str], str | None]:
@@ -1184,7 +1205,8 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
         if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in ("create", "new", "merge", "comment", "review", "close"):
             continue
         kind, verb = pick
-        num = next((w for w in words if re.fullmatch(r"#?\d+|https://\S+", w)), "") or next((w for w in words[:1] if w.startswith("$")), "")
+        words = split_short(words, GH_VALUES[verb])
+        num = "" if verb in ("create", "new") else (positional(words, GH_VALUES[verb], GH_LONG) or [""])[0]
         what = {"pr": "PR", "issue": "issue"}[kind] + (f" {num}" if num else "") + (f"（{repo}）" if repo else "")
         body = body_of(words, ("--body", "-b"), ("--body-file", "-F"))
         if verb in ("create", "new"):
@@ -1198,7 +1220,8 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
         elif verb == "merge":
             labels = {"--merge": "マージコミット", "--squash": "squash", "--rebase": "rebase", "--delete-branch": "ブランチを消す",
                       "--admin": "保護を無視する（--admin）", "--auto": "条件がそろったら自動で"}
-            opts = [labels[o] for o in labels if o in words or (o == "--delete-branch" and "-d" in words)]
+            shorts = {"--merge": "-m", "--squash": "-s", "--rebase": "-r", "--delete-branch": "-d"}
+            opts = [labels[o] for o in labels if o in words or shorts.get(o) in words]
             text = f"{what} をマージする" + (f"（{'・'.join(opts)}）" if opts else "")
         elif verb == "review":
             how = next((label for o, label in (("--approve", "承認する"), ("-a", "承認する"),
@@ -1209,7 +1232,7 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
             text = f"{what} にコメントする（相手に通知が飛ぶ）" + (f"。{body}" if body else "。本文の指定なし")
         else:
             t = flag(words, "--comment", "-c")
-            text = f"{what} を閉じる" + (f"。コメント：「{preview(t)}」" if t else "")
+            text = f"{what} を閉じる" + ("（ブランチを消す）" if {"-d", "--delete-branch"} & set(words) else "") + (f"。コメント：「{preview(t)}」" if t else "")
         parts.append(text + ("。くり返しの中なので、何回も動く" if c.loop else ""))
     return "\n  ".join(parts) if parts else None
 
