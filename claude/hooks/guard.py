@@ -1206,6 +1206,14 @@ def gh_parts(c: Cmd) -> tuple[list[str], list[str], str | None]:
 
 
 API_LONG = ("--method", "--field", "--raw-field", "--header", "--jq", "--template", "--input", "--cache", "--hostname", "--preview")
+# 宛先の最後の語：(POST で何をするか, DELETE で何をするか, PUT・PATCH で何をするか)
+API_ACTS = {
+    "labels": ("にラベルを付ける", "のラベルを外す", "のラベルを置き換える"), "assignees": ("に担当を付ける", "の担当を外す", ""),
+    "requested_reviewers": ("のレビューを頼む", "のレビューの依頼を取り消す", ""), "reactions": ("にリアクションを付ける", "のリアクションを外す", ""),
+    "lock": ("", "のロックを外す", "をロックする"), "dismissals": ("", "", "のレビューを取り消す"), "events": ("のレビューを確定して送る", "", ""),
+    "update-branch": ("", "", "に base を取り込む"), "replies": ("に返信する", "", ""), "reviews": ("にレビューを投稿する", "のレビューを消す", "のレビューを書き換える"),
+    "comments": ("にコメントする", "のコメントを消す", "のコメントを書き換える"), "merge": ("", "", "をマージする"),
+}
 API_EVENTS = {"APPROVE": "承認", "REQUEST_CHANGES": "修正の依頼", "COMMENT": "コメント"}
 
 
@@ -1274,16 +1282,16 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
                 data.update(json.load(f))
         except (OSError, ValueError, TypeError):
             pass
-    if method == "POST":
-        act = ("返信する" if rest.endswith("/replies") else "レビューを投稿する" if rest.endswith("/reviews") else
-               "リアクションを付ける" if rest.endswith("/reactions") else "コメントする" if rest.endswith("/comments") else
-               "作る" if not num else "書き込む")
-    else:
-        target = "のコメント" if "/comments" in rest else "のレビュー" if "/reviews" in rest else ""
-        act = "マージする" if rest.endswith("/merge") else {"PATCH": "書き換える", "PUT": "書き換える", "DELETE": "消す"}.get(method, method)
-        what += target
-    joint = " を" if act in ("作る", "マージする", "書き換える", "消す") else " に"
-    text = f"{what}{joint}{act}（gh api の {method} {preview(end, 90)}。相手に通知が飛ぶことがある）"
+    words = [w for w in re.sub(r"\$\(.*?\)(?=/|$)", "$x", rest.split("?")[0], flags=re.S).split("/") if w]
+    key = next((w for w in reversed(words) if w in API_ACTS), None)
+    col = {"POST": 0, "DELETE": 1}.get(method, 2)
+    if key and API_ACTS[key][col]:
+        act = API_ACTS[key][col]
+    elif not words and (num or method == "POST"):
+        act = {"POST": "に書き込む" if num else "を作る", "DELETE": "を消す"}.get(method, "を書き換える")
+    else:  # 知らない宛先は、言い切らずにそのまま出す
+        act = f"の {'/'.join(words)} に {method} を送る" if words else f"に {method} を送る"
+    text = f"{what} {act}（gh api の {method} {preview(end, 90)}。相手に通知が飛ぶことがある）"
     if isinstance(data.get("event"), str):
         text += f"。{API_EVENTS.get(data['event'], data['event'])}"
     if isinstance(data.get("comments"), list):

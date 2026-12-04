@@ -410,8 +410,8 @@ class Explain(unittest.TestCase):
         self.assertIn("まだ読めない", gh("gh api -X POST repos/a/b/pulls/73/reviews --input none.json"))
         self.assertIn("標準入力", gh("gh api repos/a/b/pulls/73/reviews --input - <<'EOF'\n{}\nEOF"))
         self.assertIn("issue 52（a/b） にコメントする", gh("gh api --method=POST /repos/a/b/issues/52/comments -f body=x"))
-        self.assertIn("PRのコメント を書き換える", gh("gh api -XPATCH repos/a/b/pulls/comments/46 -f body=x").replace("（a/b）", ""))
-        self.assertIn("のコメント を消す", gh("gh api -X DELETE repos/a/b/pulls/comments/46"))
+        self.assertIn("PR（a/b） のコメントを書き換える", gh("gh api -XPATCH repos/a/b/pulls/comments/46 -f body=x"))
+        self.assertIn("のコメントを消す", gh("gh api -X DELETE repos/a/b/pulls/comments/46"))
         self.assertIn("PR 5（a/b） をマージする", gh("gh api -X PUT repos/a/b/pulls/5/merge"))
         self.assertIn("PR $n（a/b） に返信する", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
         self.assertIn("何回も動く", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
@@ -432,7 +432,7 @@ class Explain(unittest.TestCase):
     def test_gh_api_joined_flags(self):
         gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
         self.assertIn("本文：「x」", gh("gh api -if body=x repos/a/b/issues/3/comments"))
-        self.assertIn("のコメント を消す", gh("gh api -iX DELETE repos/a/b/issues/comments/3"))
+        self.assertIn("のコメントを消す", gh("gh api -iX DELETE repos/a/b/issues/comments/3"))
         self.assertIsNone(gh("gh api -i repos/a/b/issues/3/comments"))
         self.assertIsNone(gh("gh api -iq .id repos/a/b/issues/3/comments"))
 
@@ -462,6 +462,16 @@ class Explain(unittest.TestCase):
         self.assertIn("マージする", gh('N=$(gh pr view --json number -q .number); gh api -X PUT "repos/a/b/pulls/$N/merge"'))
         self.assertIn("マージする", gh("gh api -X PUT repos/a/b/pulls/${a[0]}/merge"))
         self.assertNotIn("作る", gh("gh api repos/a/b/issues/$(cat n)/labels -f 'labels[]=bug'"))
+
+    def test_gh_api_acts(self):
+        # ラベルを外すだけの操作を「issue を消す」と言わない。知らない宛先は、そのまま出す
+        for c, w in (("-X DELETE repos/a/b/issues/3/labels/bug", "issue 3（a/b） のラベルを外す"), ("-X DELETE repos/a/b/pulls/3/requested_reviewers", "のレビューの依頼を取り消す"),
+                     ("-X DELETE repos/a/b/issues/comments/5/reactions/9", "のリアクションを外す"), ("-X POST repos/a/b/pulls/3/requested_reviewers", "のレビューを頼む"),
+                     ("-X PUT repos/a/b/pulls/3/update-branch", "に base を取り込む"), ("-X PUT repos/a/b/issues/3/lock", "をロックする"),
+                     ("-X PUT repos/a/b/pulls/3/reviews/5/dismissals", "のレビューを取り消す"), ("-X POST repos/a/b/pulls/3/reviews/5/events", "のレビューを確定して送る"),
+                     ("-X POST repos/a/b/issues/3/sub_issues", "の sub_issues に POST を送る"), ("-X POST repos/a/b/issues", "issue（a/b） を作る"),
+                     ("-X PATCH repos/a/b/pulls/3", "PR 3（a/b） を書き換える")):
+            self.assertIn(w, guard.explain_gh("gh api " + c, "/"), c)
 
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
