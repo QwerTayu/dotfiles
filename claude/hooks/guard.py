@@ -1086,12 +1086,17 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
             if not specs:
                 continue
         if not specs:
-            up = git_out(path, "rev-parse", "--abbrev-ref", f"{current}@{{upstream}}")
-            if not up:
+            # rev-parse の @{upstream} は、手元のブランチだと / がなく、リモートの名前も分けられないので、設定を読む
+            up_remote = git_out(path, "config", f"branch.{current}.remote")
+            merge = git_out(path, "config", f"branch.{current}.merge")
+            if up_remote == "." and merge:
+                parts.append(f"{repo} の {current} を、手元の {re.sub('^refs/heads/', '', merge)} へ push する（外には出ない）{note}")
+                continue
+            if not up_remote or not merge:
                 parts.append(f"{repo} の {current} を push する（送り先が決まっていない：upstream がない。"
                              f"このままだと失敗するか、push.autoSetupRemote があれば同じ名前の新しいブランチになる）{note}")
                 continue
-            up_remote, dst = up.split("/", 1)
+            dst = re.sub("^refs/heads/", "", merge)
             remote, specs = remote or up_remote, [f"{current}:{dst}"]
         for spec in specs:
             plus = "。強制 push（リモートの履歴を書き換える）" if spec.startswith("+") and not force else ""

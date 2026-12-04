@@ -335,6 +335,14 @@ class Explain(unittest.TestCase):
         self.assertIn("送り先が決まっていない", s)
         self.assertNotIn("新しいブランチ（新しいブランチ）", s)
 
+    def test_push_local_upstream(self):
+        # upstream が手元のブランチのときに、落ちずに説明する
+        self.r("git", "switch", "-q", "-c", "loc", "--track", "main")
+        self.assertIn("loc を、手元の main へ push する", self.push("git push"))
+        self.r("git", "remote", "rename", "origin", "my/hub")
+        self.r("git", "switch", "-q", "main")
+        self.assertIn("my/hub/main へ）。コミット 2 件", self.push("git push"))
+
     def test_push_tags(self):
         # R9：タグの push はタグと出す
         self.assertIn("タグを全部", self.push("git push --tags"))
