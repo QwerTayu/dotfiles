@@ -34,6 +34,8 @@ cask "1password"
 cask "1password-cli"
 # Image editing and design software
 cask "affinity"
+# Terminal interface for Antigravity agents
+cask "antigravity-cli"
 # Integrated CAD, CAM, CAE, and PCB software
 cask "autodesk-fusion"
 # Remotely access another computer through the Google Chrome browser
@@ -50,7 +52,9 @@ cask "discord"
 cask "figma"
 # Web browser
 cask "firefox", args: { language: "ja" }
+# Japanese Hack variant with Nerd Fonts icons
 cask "font-hackgen-nerd"
+# Japanese JetBrains Mono variant with Nerd Fonts icons
 cask "font-udev-gothic-nf"
 # 3D parametric modeller
 cask "freecad"
