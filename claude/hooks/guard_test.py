@@ -421,6 +421,31 @@ class Reading(unittest.TestCase):
                      ("brew install node\necho 'a", "brew install"), ("gws drive files\necho 'a", "gws"), ("hc ls\necho 'a", "hc")):
             self.assertIn(w + ("が" if w != "ブランチを切る" else ""), self.ask(c) or "", c)
 
+    def test_functions_and_arrays(self):
+        # 関数は、呼んだときに引数を当てはめて読む。配列の中身も読む
+        for c in ('g() { git -C /repo "$@"; }; g push origin main', 'run() { echo "+ $*"; "$@"; }; run git push', "function f { git push; }; f",
+                  "function f() { git push; }\nf", "f() { git push; }", 'p() { shift; git "$@"; }; p x push', 'p() { git $1; }; p push',
+                  'c=(git push origin main); "${c[@]}"', 'c=(git); c+=(push); "${c[@]}"', "x=${x:-$(git push)}", "echo $(( $(git push | wc -l) + 1 ))",
+                  "r() { r; git push; }; r"):
+            self.assertIn("push する", self.ask(c) or "", c)
+        s = self.ask('g() { gh "$@" -R a/b; }; g pr merge 1')
+        self.assertIn("PR 1（a/b） をマージする", s)
+        self.assertEqual(self.ask("f() { git push; }; f").count("push する"), 1)
+        self.assertIn("「a b」", self.ask('a=(--title "a b" --base main); gh pr create "${a[@]}"'))
+        self.assertIsNone(self.ask('g() { git -C /repo "$@"; }; g status; echo push'))
+
+    def test_shell_strings(self):
+        # bash に文字列や標準入力で渡すもの、find などの前置き
+        for c in ("bash -euo pipefail -c 'git push'", "bash <<< 'git push'", "bash -s x <<'EOF'\ngit push\nEOF", "trap 'git push' EXIT",
+                  "env -S 'git push'", "coproc N { git push; }", "mise exec -- git push", "mise x node@24 -- git push", "uv run git push",
+                  "uv run --with x git push", "script -q /dev/null git push", "arch -arm64 git push", "bash -c 'git $1' _ push"):
+            self.assertIn("push する", self.ask(c) or "", c)
+        for c in ("cat <<'EOF' | bash\ngit push\nEOF", "echo 'git push' | bash", "source <(echo 'git push')", "bash -c \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+                  "eval \"$(cat <<'EOF'\ngit push\nEOF\n)\"", "for s in pull push; do git $s; done", "$X push git", "for v in view merge; do gh pr $v 1; done"):
+            self.assertIn("読み取れないコマンド", self.ask(c) or "", c)
+        for c in ("curl -s x | bash", "for s in pull fetch; do git $s; done", "echo 'a' | bash; git stash push", "$EDITOR x"):
+            self.assertIsNone(self.ask(c), c)
+
     def test_case(self):
         # case は、$( ) の中でも、(a) の形でも、a|b でも読む
         self.assertIn("消すもの：/Users/x/y", self.ask("x=$(case a in a) echo 1;; esac); rm -r /Users/x/y"))

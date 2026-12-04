@@ -28,7 +28,7 @@ LEAD = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", 
 # 後ろに書いたコマンドを動かすもの。値は、次の語を値に取る 1 文字のオプション
 WRAPPERS = {"command": "", "builtin": "", "exec": "a", "nohup": "", "time": "of", "nice": "n", "timeout": "ks", "gtimeout": "ks",
             "env": "uCP", "sudo": "ughpCTrtUD", "doas": "uC", "xargs": "IJLnPsERSda", "stdbuf": "ioe", "caffeinate": "tw",
-            "setsid": "", "ionice": "cnp"}
+            "setsid": "", "ionice": "cnp", "arch": "", "script": "tF"}
 WRAPPER_LONG = {"--signal", "--kill-after", "--adjustment", "--user", "--group", "--unset", "--chdir", "--max-args", "--max-procs", "--replace"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 BENIGN = {"export", "set", "echo", "true", ":"}  # 失敗して、後ろの cd が飛ばされることを考えなくてよいもの
@@ -59,8 +59,19 @@ def arith_end(s: str, k: int) -> int | None:
 
 def unwrap(words: list[str], env: dict) -> list[str]:
     """timeout 60 git push や env A=1 git push の、前置きを外す。"""
-    while words and os.path.basename(words[0]) in WRAPPERS:
+    while words:
         name, i = os.path.basename(words[0]), 1
+        if (name == "mise" and words[1:2] in (["exec"], ["x"])) or (name == "uv" and words[1:2] == ["run"]):
+            i = 2
+            while name == "uv" and i < len(words) and words[i].startswith("-") and words[i] != "--":
+                i += 2 if words[i] in ("--with", "--python", "-p", "--project", "--directory", "--env-file", "--group", "--extra") else 1
+            i = words.index("--") + 1 if "--" in words else i if name == "uv" else len(words)
+            if i >= len(words):
+                return words
+            words = words[i:]
+            continue
+        if name not in WRAPPERS:
+            return words
         while i < len(words) and words[i].startswith("-") and len(words[i]) > 1:
             w = words[i]
             i += 1
@@ -68,10 +79,13 @@ def unwrap(words: list[str], env: dict) -> list[str]:
                 break
             if name == "command" and w in ("-v", "-V"):  # 場所を調べるだけ
                 return words
+            if name == "env" and w == "-S" and i < len(words):
+                words = words[:i] + words[i].split() + words[i + 1:]
+                break
             if w in WRAPPER_LONG or (len(w) == 2 and w[1] in WRAPPERS[name]):
                 i += 1
-        if name in ("timeout", "gtimeout"):
-            i += 1  # 秒数
+        if name in ("timeout", "gtimeout", "script"):
+            i += 1  # 秒数、記録するファイル
         while name in ("env", "sudo") and i < len(words) and ASSIGN.fullmatch(words[i]):
             m = ASSIGN.fullmatch(words[i])
             env[m.group(1)] = m.group(3)
@@ -117,11 +131,20 @@ class Shell:
             self.removed: list[str] = []     # 消すフォルダ
             self.remotes: list[tuple] = []   # このコマンドの中で足すリモート (フォルダ, 名前, URL)
             self.tainted = False             # git の送り先を変えうる設定を書いている
+            self.funcs: dict[str, str] = {}  # 関数の中身。呼んだときに、引数を当てはめて読む
+            self.called: set[str] = set()
+            self.mute = 0                    # 関数の定義を読んでいる間は、動くコマンドに数えない
+            self.opaque = False              # 中身を読めないコマンドがある（$f や、パイプで渡した bash など）
         else:
             self.root, self.env, self.nest = parent.root, dict(parent.env), parent.nest + 1
             self.sure, self.loop, self.quiet = parent.is_sure(), parent.loop, False
             if self.nest > 20:
                 raise Unreadable("入れ子が深すぎる")
+        self.params = parent.params if parent else None        # $1 や $@ の中身
+        self.arrays: dict[str, list] = dict(parent.arrays) if parent else {}
+        self.calls: tuple = parent.calls if parent else ()     # いま中にいる関数
+        self.fdef, self.fstack, self.start = None, [], 0
+        self.items: list[str] = []                             # quiet のときに読んだ語（配列の中身）
         self.sure_chain, self.case, self.pat = None, 0, False  # pat：case の a) を待っている
         self.words: list[tuple] = []         # (語, 最初に引用符があった位置)
         self.buf, self.q, self.redir = None, None, None
@@ -135,6 +158,7 @@ class Shell:
     def put(self, text: str, quoted: bool = False):
         if self.buf is None:
             self.buf, self.q = [], None
+            self.start = self.start if self.words else self.i
         if quoted and self.q is None:
             self.q = len("".join(self.buf))
         self.buf.append(text)
@@ -146,6 +170,8 @@ class Shell:
         if self.redir:
             if self.redir in ("<<", "<<-"):
                 self.pending.append((text, self.redir == "<<-", q is not None, self.holder))
+            elif self.redir == "<<<":
+                self.holder["here"] = text
             self.redir = None
         else:
             self.words.append((text, q))
@@ -155,11 +181,49 @@ class Shell:
         c.i, c.quiet = i, quiet
         c.run(closer)
         self.pending += c.pending
+        self.items = c.items
         return c.i
 
-    def nested(self, text: str) -> Shell:
+    def scan(self, i: int, end: int):
+        """${ } や (( )) の中の、$( ) と ` だけを読む。"""
+        while i < end:
+            if self.s.startswith("$(", i) and not self.s.startswith("$((", i):
+                i = self.child(i + 2, ")")
+            elif self.s[i] == "`":
+                c = Shell(self.s, self.cwd, self)
+                c.i = i
+                c.backtick()
+                i = c.i
+            else:
+                i += 2 if self.s[i] == "\\" else 1
+
+    def brace_end(self, i: int) -> int:
+        """s[i:] が ${ … } のときの、次の位置。"""
+        s, k = self.s, i + 2
+        while k < len(s):
+            if s[k] == "}":
+                return k + 1
+            if s.startswith("${", k):
+                k = self.brace_end(k)
+            elif s.startswith("$(", k) and not s.startswith("$((", k):
+                k = self.child(k + 2, ")")
+            else:
+                k += 2 if s[k] == "\\" else 1
+        raise Unreadable("${ が閉じていない")
+
+    def spread(self, vals: list[str], in_quote: bool):
+        """"$@" や "${a[@]}" のように、1 つずつ別の語になるもの。"""
+        for k, v in enumerate(vals):
+            if k:
+                self.end_word()
+            self.put(v, in_quote)
+
+    def nested(self, text: str, params: list[str] | None = None) -> Shell:
         """bash -c や eval に渡した文字列、heredoc で bash に渡した本文を読む。"""
+        if "__HEREDOC__" in text or text.startswith("$"):
+            self.root.opaque = self.root.opaque or not self.root.mute
         c = Shell(text, self.cwd, self)
+        c.params = params if params is not None else c.params
         c.run()
         return c
 
@@ -186,8 +250,21 @@ class Shell:
 
     def dollar(self, in_quote: bool):
         s, i = self.s, self.i
-        if s.startswith("$((", i) and arith_end(s, i + 1):
+        arg = re.compile(r"\$(?:([@*1-9])|\{([@*]|[1-9][0-9]*)\})").match(s, i)
+        array = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\[([@*])\]\}").match(s, i)
+        if (arg and self.params is not None) or (array and array.group(1) in self.arrays):
+            m = arg or array
+            self.i = m.end()
+            key = (arg.group(1) or arg.group(2)) if arg else array.group(2)
+            vals = self.params if arg else self.arrays[array.group(1)]
+            if key.isdigit():
+                vals = vals[int(key) - 1:int(key)]
+            if key == "*" and in_quote:
+                vals = [" ".join(vals)]
+            self.spread(vals if in_quote else [p for v in vals for p in v.split()], in_quote)
+        elif s.startswith("$((", i) and arith_end(s, i + 1):
             self.i = arith_end(s, i + 1)
+            self.scan(i + 3, self.i)
             self.put("$((…))", True)
         elif s.startswith("$(", i):
             self.i = self.child(i + 2, ")")
@@ -195,10 +272,8 @@ class Shell:
             self.put("__HEREDOC__" if re.match(r"\$\(\s*cat\s+<<(?!<)", raw) else raw, True)
         elif s.startswith("${", i) or NAME.match(s, i + 1):
             if s[i + 1] == "{":
-                j = s.find("}", i)
-                if j < 0:
-                    raise Unreadable("${ が閉じていない")
-                name, self.i = s[i + 2:j], j + 1
+                self.i = self.brace_end(i)
+                name = s[i + 2:self.i - 1]
             else:
                 m = NAME.match(s, i + 1)
                 name, self.i = m.group(0), m.end()
@@ -269,15 +344,20 @@ class Shell:
         s, i = self.s, self.i
         lead = self.buf is None and all(q is None and w in LEAD for w, q in self.words)
         if self.buf is not None and "".join(self.buf).endswith("="):  # 配列 a=(x y)
+            m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=", "".join(self.buf))
             self.i = self.child(i + 1, ")", quiet=True)
+            if m:
+                self.arrays[m.group(1)] = (self.arrays.get(m.group(1), []) if m.group(2) else []) + self.items
             self.put("$(配列)", True)
         elif lead and s.startswith("((", i) and arith_end(s, i):
             self.i = arith_end(s, i)
+            self.scan(i + 2, self.i)
         elif lead:
-            self.i = self.child(i + 1, ")")
-        elif re.compile(r"\(\s*\)").match(s, i):  # 関数 f() { … }：中身は動くものとして読む
+            self.i, self.fdef = self.child(i + 1, ")"), None
+        elif re.compile(r"\(\s*\)").match(s, i):  # 関数 f() { … }
+            name = "".join(self.buf) if self.buf is not None else self.words[-1][0]
             self.i = re.compile(r"\(\s*\)").match(s, i).end()
-            self.buf, self.words = None, []
+            self.buf, self.words, self.fdef = None, [], (name, s.find("{", self.i))
         else:  # [[ x =~ (a|b) ]] など：コマンドではない
             self.i = self.child(i + 1, ")", quiet=True)
             self.put("(…)", True)
@@ -379,6 +459,8 @@ class Shell:
         if self.pat and words[:1] != [("esac", None)]:
             words = []  # case の a|b) の a
         before = self.state()
+        if self.quiet:
+            self.items = self.items + [w for w, _ in words]
         if words and not self.quiet:
             self.simple(words, holder)
         elif not words and op == "\n" and self.link:
@@ -407,20 +489,34 @@ class Shell:
                 self.block += 1
                 self.pat = True
                 return
+            if w == "{" and self.fdef:
+                self.fstack.append((*self.fdef, self.block))
+                self.root.mute += 1
+                self.fdef = None
             if w in ("if", "while", "until", "{"):
                 self.block += 1
             elif w in ("fi", "}", "esac", "done"):
                 self.block -= 1
                 self.case -= w == "esac"
                 self.pat = self.pat and w != "esac"
+                if w == "}" and self.fstack and self.fstack[-1][2] == self.block:
+                    name, start, _ = self.fstack.pop()
+                    self.root.mute -= 1
+                    self.root.funcs[name] = self.s[start + 1:self.s.rindex("}", 0, self.i)]
                 self.loop -= w == "done"
             elif w == "do":
                 self.loop += 1
             elif w == "function":
+                self.fdef = (words[1][0] if len(words) > 1 else "", self.s.find("{", self.start))
+                words = words[1:]
+            elif w == "coproc" and words[2:3] == [("{", None)]:
                 words = words[1:]
             elif w not in ("then", "else", "elif", "!", "coproc"):
                 break
             words = words[1:]
+        if self.root.mute or not words:
+            return
+        self.fdef = None
         env = dict(self.env)
         names = []
         while words:
@@ -436,6 +532,14 @@ class Shell:
             return
         texts = unwrap([w for w, _ in words], env)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
+        if texts[0] in self.root.funcs and texts[0] not in self.calls:
+            self.root.called.add(texts[0])
+            f = Shell(self.root.funcs[texts[0]], self.cwd, self)
+            f.params, f.calls, f.env = texts[1:], self.calls + (texts[0],), dict(env)
+            f.run()
+            self.adopt(f)
+            self.shaky = True
+            return
         self.root.cmds.append(c)
         self.effects(c, holder)
         ok = {"cd": self.sure, "mkdir": has_flag(texts[1:], "p", "--parents"), "rm": has_flag(texts[1:], "f", "--force")}
@@ -457,19 +561,36 @@ class Shell:
         """後ろのコマンドに効くこと（cd・変数・フォルダとリモートを作る）と、文字列で渡したコマンド。"""
         r, args = self.root, c.words[1:]
         at = lambda p: os.path.normpath(os.path.join(c.cwd, p))  # noqa: E731
+        if c.name.startswith("$") or (c.name == "git" and git_parts(c)[1].startswith("$")) or (
+                c.name == "gh" and any(p.startswith("$") for p in gh_parts(c)[0])):
+            r.opaque = True
         if c.name in SHELLS:
-            i = 0
-            while i < len(args) and args[i][:1] in "-+" and args[i]:
-                if args[i].startswith("-") and not args[i].startswith("--") and "c" in args[i]:
-                    if i + 1 < len(args):
-                        self.nested(args[i + 1])
-                    return
-                i += 2 if args[i] in ("-o", "+o", "-O", "+O") else 1
-            holder["shell"] = i >= len(args)  # スクリプトのファイルがなければ、標準入力（heredoc）を動かす
+            i, code, stdin = 0, False, False
+            while i < len(args) and args[i][:1] in ("-", "+"):
+                short = args[i] if not args[i].startswith("--") else ""
+                code, stdin = code or "c" in short, stdin or "s" in short
+                i += 2 if short[-1:] in ("o", "O") else 1  # -euo pipefail の pipefail
+            if code:
+                if i < len(args):
+                    self.nested(args[i], args[i + 2:])
+                return
+            # スクリプトのファイルがなければ、標準入力（heredoc・<<<・パイプ）を動かす
+            holder["shell"] = stdin or i >= len(args)
+            if holder["shell"] and "here" in holder:
+                self.nested(holder["here"])
+            elif holder["shell"] and self.link in ("|", "|&"):
+                r.opaque = True
+        elif c.name == "trap":
+            if args and args[0] not in ("", "-", "-p", "-l"):
+                self.nested(args[0])
+        elif c.name == "shift":
+            n = int(args[0]) if args and args[0].isdigit() else 1
+            self.params = self.params[n:] if self.params is not None else None
         elif c.name == "eval":
             self.adopt(self.nested(" ".join(args)))
         elif c.name in ("source", "."):
             self.sure, self.sure_chain = False, None  # 中で cd するかもしれない
+            r.opaque = r.opaque or any(a.startswith("$") for a in args[:1])
         elif c.name in ("export", "declare", "local", "readonly", "typeset"):
             for a in args:
                 m = ASSIGN.fullmatch(a)
@@ -535,6 +656,13 @@ def parse(cmd: str, cwd: str) -> Shell | None:
     try:
         sh = Shell(cmd, cwd or "/")
         sh.run()
+        if sh.mute:
+            raise Unreadable("関数の { が閉じていない")
+        for name, body in list(sh.funcs.items()):
+            if name not in sh.called:  # 呼んだ所が読めない関数は、動くものとして読む
+                f = Shell(body, cwd or "/", sh)
+                f.calls = (name,)
+                f.run()
         return sh
     except Unreadable:
         return None
@@ -1069,6 +1197,18 @@ LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\b
                ("herdr-core hold", r"\bherdr-core\s+hold\b")]
 
 
+def explain_opaque(cmd: str, cwd: str) -> str | None:
+    """読み取れたが、中身の分からないコマンド（$f や、パイプで渡した bash など）があり、push か gh の書き込みらしい語もある。"""
+    sh = parse(cmd, cwd)
+    if not sh or not sh.opaque:
+        return None
+    push = re.search(r"\bgit\b", cmd) and re.search(r"(?<!stash )\bpush\b", cmd)
+    gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|merge|comment|review|close)\b", cmd)
+    if not push and not gh:
+        return None
+    return "中身を読み取れないコマンド（変数・パイプ・heredoc で渡すもの）があり、push か gh の書き込みが入っているらしい。コマンドを見て判断する"
+
+
 def explain_unreadable(cmd: str, cwd: str) -> str | None:
     """読み取れないときは、ほかの判定が何も見ないので、文字だけで見て聞く。bash は、構文エラーの前の行までは動かす。"""
     if parse(cmd, cwd) is not None:
@@ -1125,6 +1265,7 @@ def decide(d: dict) -> tuple[str, str] | None:
                 return "deny", r
         asks = [r for r in (check_brew(cmd), check_rm(cmd, cwd), explain_push(cmd, cwd, skip_temp=True),
                             explain_gh(cmd, cwd), explain_unreadable(cmd, cwd)) if r]
+        asks = asks or [r for r in (explain_opaque(cmd, cwd),) if r]
         if asks:
             r = needs_description(inp)
             return ("deny", r) if r else ("ask", "\n  ".join(asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd))
