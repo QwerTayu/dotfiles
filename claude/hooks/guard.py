@@ -1357,13 +1357,22 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
 LOOSE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b|\bgh\b[^;&|\n]*\b(?:pr|issue)\b[^;&|\n]*\b(?:create|new|merge|comment|review|close)\b")
 
 
-LOOSE_API = re.compile(r"\bgh\b[^;&|\n]*\bapi\b[^;&|\n]*(?:\b(?:pulls|issues)\b|\bgraphql\b)")
-LOOSE_WRITE = re.compile(r"\s(?:-X|--method|-f|-F|--field|--raw-field|--input)\b|\bmutation\b")
+LOOSE_API = re.compile(r"\bgh\b[^;&|\n]*\bapi\b[^;&|\n]*")
+LOOSE_WRITE = re.compile(r"\s(?:-i*[XfF]|--(?:method|field|raw-field|input)\b)")
+
+
+def looks_api_write(flat: str) -> bool:
+    """同じ gh api のコマンドの中に、宛先（pulls・issues・graphql）と、書き込みのオプションがあるか。"""
+    for m in LOOSE_API.finditer(flat):
+        line = m.group(0)
+        if (re.search(r"\b(?:pulls|issues)\b", line) and LOOSE_WRITE.search(line)) or (re.search(r"\bgraphql\b", line) and "mutation" in flat):
+            return True
+    return False
 
 
 def looks_outward(cmd: str) -> bool:
     flat = cmd.replace("\\\n", " ")
-    return bool(LOOSE.search(flat) or (LOOSE_API.search(flat) and LOOSE_WRITE.search(flat)))
+    return bool(LOOSE.search(flat)) or looks_api_write(flat)
 
 
 LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
@@ -1378,7 +1387,7 @@ def explain_opaque(cmd: str, cwd: str) -> str | None:
         return None
     push = re.search(r"\bgit\b", cmd) and re.search(r"(?<!stash )\bpush\b", cmd)
     gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|merge|comment|review|close)\b", cmd)
-    if not push and not gh and not (LOOSE_API.search(cmd) and LOOSE_WRITE.search(cmd)):
+    if not push and not gh and not looks_api_write(cmd.replace("\\\n", " ")):
         return None
     return "中身を読み取れないコマンド（変数・パイプ・heredoc で渡すもの）があり、push か gh の書き込みが入っているらしい。コマンドを見て判断する"
 

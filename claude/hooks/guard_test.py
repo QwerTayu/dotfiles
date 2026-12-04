@@ -480,6 +480,15 @@ class Explain(unittest.TestCase):
         self.assertIn("本文はファイル x.md", gh("gh api repos/a/b/issues/3/comments -F body=@x.md"))
         self.assertIn("本文は標準入力", gh("gh api repos/a/b/issues/3/comments --field body=@- < x.md"))
 
+    def test_gh_api_loose(self):
+        # 読み取れない・中身の分からないコマンドの中の gh api
+        ask = lambda c: guard.decide({"tool_name": "Bash", "tool_input": {"command": c, "description": "x"}, "cwd": "/"})  # noqa: E731
+        for c in ("gh api -XPOST repos/a/b/pulls/3/reviews 'a", "echo 'gh api -XDELETE repos/a/b/pulls/comments/3' | bash",
+                  "echo 'gh api \\\n repos/a/b/issues/3/comments \\\n -fbody=x' | bash", "echo 'gh api graphql -f query=\"mutation{x}\"' | bash"):
+            self.assertEqual((ask(c) or ("-",))[0], "ask", c)
+        for c in ("cat f | bash; gh api repos/a/b/pulls/3/comments | grep -F x", "cat f | bash; gh api repos/a/b/pulls/3 && rm -f /tmp/x"):
+            self.assertIsNone(ask(c), c)
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
