@@ -285,7 +285,7 @@ class Shell:
                 val = self.env.get(name, os.environ.get(name)) if NAME.fullmatch(name) else None
             if val is None:
                 self.put(s[i:self.i], in_quote)
-            elif in_quote or not re.search(r"\s", val):
+            elif in_quote or "$(" in val or not re.search(r"\s", val):  # 読めない $(…) の文字は、空白があっても分けない
                 self.put(val, in_quote)
             else:  # 引用符のない変数は、空白で別の語に分かれる（G="git -C x"; $G push）
                 for k, piece in enumerate(val.split()):

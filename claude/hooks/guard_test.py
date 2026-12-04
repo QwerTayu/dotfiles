@@ -420,6 +420,15 @@ class Explain(unittest.TestCase):
         self.assertIn("書き込みかもしれない", gh("gh api graphql -F query=@q.graphql"))
         self.assertIn("宛先を読み取れない", gh("gh api -X POST $URL -f body=x"))
 
+    def test_gh_api_substituted_var(self):
+        # 引用符のない $R に $( ) の結果が入っていても、宛先を途中で切らない
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        r = "R=$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+        self.assertIn("issue 3", gh(f"{r}; gh api repos/$R/issues/3/comments -f body=x"))
+        self.assertIn("マージする", gh(f"{r}\ngh api -X PUT repos/$R/pulls/3/merge"))
+        self.assertIn("返信する", gh("N=$(gh pr view --json number -q .number); gh api repos/a/b/pulls/$N/comments/5/replies -f body=x"))
+        self.assertIsNone(gh("N=$(echo 1:7 | cut -d: -f 2); gh api repos/a/b/pulls/$N/comments"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
