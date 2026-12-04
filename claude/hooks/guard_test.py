@@ -470,6 +470,14 @@ class TempPush(unittest.TestCase):
         self.assertTrue(self.asks(f"rm -rf {self.tmp}/w; cd {self.tmp}/w; git push", hub))
         self.assertTrue(self.asks(f"(cd {self.tmp}/w); git push", hub))
         self.assertFalse(self.asks(f"cd {self.tmp}/w && git push", hub))
+        # mkdir（-p なし）は、フォルダがもうあると失敗して cd が飛ばされる
+        self.assertTrue(self.asks(f"mkdir {self.tmp}/t && cd {self.tmp}/t; git init -q; git remote add origin {self.tmp}/r.git; git push origin main", hub))
+        self.assertFalse(self.asks(f"mkdir -p {self.tmp}/t && cd {self.tmp}/t; git init -q; git remote add origin {self.tmp}/r.git; git push origin main", hub))
+        # パイプと & の cd は子シェルで動き、eval の cd は今のシェルで動く
+        self.assertTrue(self.asks(f"cd {self.tmp}/w | cat; git push origin main", hub))
+        self.assertTrue(self.asks(f"cd {self.tmp}/w & wait; git push origin main", hub))
+        self.assertTrue(self.asks(f"cd {self.tmp}/w && true & wait; git push origin main", hub))
+        self.assertTrue(self.asks(f"cd {self.tmp}/w; eval 'cd {hub}'; git push", hub))
 
     def test_branch_in_temp(self):
         # 一時の場所の試しのリポジトリでは、worktree にせずブランチを切ってよい

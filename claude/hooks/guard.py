@@ -31,7 +31,8 @@ WRAPPERS = {"command": "", "builtin": "", "exec": "a", "nohup": "", "time": "of"
             "setsid": "", "ionice": "cnp"}
 WRAPPER_LONG = {"--signal", "--kill-after", "--adjustment", "--user", "--group", "--unset", "--chdir", "--max-args", "--max-procs", "--replace"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-BENIGN = {"mkdir", "cd", "rm", "export", "set", "echo", "true", ":"}  # 失敗して、後ろの cd が飛ばされることを考えなくてよいもの
+BENIGN = {"export", "set", "echo", "true", ":"}  # 失敗して、後ろの cd が飛ばされることを考えなくてよいもの
+OPENERS = {"for", "select", "case", "if", "while", "until", "{"}
 
 
 class Unreadable(Exception):
@@ -97,6 +98,10 @@ def positional(args: list[str], values: str = "", long_values: tuple = ()) -> li
     return out
 
 
+def has_flag(args: list[str], short: str, long: str) -> bool:
+    return any(a == long or re.fullmatch(rf"-[A-Za-z]*{short}[A-Za-z]*", a) for a in args)
+
+
 class Shell:
     """コマンドを 1 文字ずつ読む。( ) や $( ) の中は、cd と変数を引き継いだ子で読む。結果は root に集める。"""
 
@@ -152,9 +157,23 @@ class Shell:
         self.pending += c.pending
         return c.i
 
-    def nested(self, text: str):
+    def nested(self, text: str) -> Shell:
         """bash -c や eval に渡した文字列、heredoc で bash に渡した本文を読む。"""
-        Shell(text, self.cwd, self).run()
+        c = Shell(text, self.cwd, self)
+        c.run()
+        return c
+
+    def adopt(self, c: Shell):
+        """eval のように、今のシェルで動いた子の cd と変数を引き継ぐ。"""
+        if c.cwd != self.cwd:
+            self.sure, self.sure_chain = False, None
+        self.cwd, self.env = c.cwd, c.env
+
+    def state(self) -> tuple:
+        return self.cwd, dict(self.env), self.sure, self.sure_chain
+
+    def restore(self, st: tuple):
+        self.cwd, self.env, self.sure, self.sure_chain = st[0], dict(st[1]), st[2], st[3]
 
     def backtick(self):
         m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(self.s, self.i)
@@ -333,6 +352,7 @@ class Shell:
     def new_chain(self):
         self.root.chains += 1
         self.chain, self.shaky = self.root.chains, False
+        self.chain_start = self.state()
 
     def is_sure(self) -> bool:
         """cwd が確かか。前の cd が失敗・省略されて、元のフォルダで動くことがありうるなら False。"""
@@ -342,10 +362,16 @@ class Shell:
         self.end_word()
         self.redir = None
         words, holder, self.words, self.holder = self.words, self.holder, [], {}
+        before = self.state()
         if words and not self.quiet:
             self.simple(words, holder)
         elif not words and op == "\n" and self.link:
             return  # && の後ろの改行は、続きの行
+        opener = bool(words) and words[0][1] is None and words[0][0] in OPENERS
+        if (op in ("|", "|&") or self.link in ("|", "|&")) and not opener:
+            self.restore(before)  # パイプの中の cd と代入は子シェルで動き、後ろに残らない
+        elif op == "&":
+            self.restore(self.chain_start)
         self.link = op if op in ("&&", "||", "|", "|&") else ""
         if op == "||":
             self.sure_chain = None
@@ -391,7 +417,8 @@ class Shell:
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
         self.root.cmds.append(c)
         self.effects(c, holder)
-        self.shaky = self.shaky or c.name not in BENIGN
+        ok = {"cd": self.sure, "mkdir": has_flag(texts[1:], "p", "--parents"), "rm": has_flag(texts[1:], "f", "--force")}
+        self.shaky = self.shaky or not ok.get(c.name, c.name in BENIGN)
 
     def exists(self, p: str) -> bool:
         r = self.root
@@ -413,7 +440,9 @@ class Shell:
                 i += 2 if args[i] in ("-o", "+o", "-O", "+O") else 1
             holder["shell"] = i >= len(args)  # スクリプトのファイルがなければ、標準入力（heredoc）を動かす
         elif c.name == "eval":
-            self.nested(" ".join(args))
+            self.adopt(self.nested(" ".join(args)))
+        elif c.name in ("source", "."):
+            self.sure, self.sure_chain = False, None  # 中で cd するかもしれない
         elif c.name in ("export", "declare", "local", "readonly", "typeset"):
             for a in args:
                 m = ASSIGN.fullmatch(a)
