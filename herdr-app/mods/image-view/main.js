@@ -1,5 +1,5 @@
 // Image View: 画像を 1 枚ずつ見る。ペインに収めて出し、拡大・縮小と、同じフォルダの前後の画像へのめくりができる。
-// 開き方: コマンドパレットの「Image View」（ファイルを選ぶ）、ターミナルの画像のパスを Cmd+クリック（link.js）、
+// 開き方: コマンドパレットの「Image View」（ファイルを選ぶ）、ターミナルの画像のパスを Cmd+クリックして出る open-choice の 1 番（View in Herdr）、
 // またはターミナルで `imgview <ファイル>`（props.file）。ファイルを書き換えると、表示も更新する。
 //
 // キー（このペインにフォーカスがあるとき）
@@ -288,7 +288,7 @@ export default class ImageView extends View {
         .child(button("actual", "1:1", () => { this.zoom = 1; }, this.zoom === 1)))
       .when(Boolean(this.file), (el) => el.child(button("reveal", "Finder", () => exec("/usr/bin/open", ["-R", this.file]))))
       .child(button("open", "Open…", (cx) => this.open(cx)))
-      // ダイアログで開いたとき（画像のパスを Cmd+クリック）は、閉じるボタンも出す（Esc でも閉じる）
+      // ダイアログで開いたとき（open-choice の 1 番）は、閉じるボタンも出す（Esc でも閉じる）
       .when(Boolean(props()?.overlay), (el) => el.child(button("close", "×", () => closeOverlay(props().overlay))));
 
     let body;
