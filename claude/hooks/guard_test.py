@@ -221,9 +221,8 @@ class Summary(unittest.TestCase):
 
     def test_fragments(self):
         s = guard.summarize("sed -n '1,+2p' f; for x in a; do echo $x; done")
-        self.assertNotIn("+2p", s)
-        self.assertNotIn("for", s)
-        self.assertIn("読み取れない", s)
+        self.assertEqual(s, "sed（置き換える・読む） 1 つ、echo（出す） 1 つ")
+        self.assertEqual(guard.summarize("echo 'a"), "読み取れない")
 
 
 class Explain(unittest.TestCase):
@@ -292,6 +291,22 @@ class Explain(unittest.TestCase):
         self.assertIn("repo の main を push する（origin/main へ）", self.push("git push 2>&1 | tail -1"))
         self.assertIn("repo の main を push する（origin/main へ）", self.push("git push origin main > /tmp/out.txt"))
 
+    def test_push_force_forms(self):
+        # R3：折り返した行の強制 push と送り先、まとめた短いフラグ
+        s = self.push("git push --force \\\n origin main:prod")
+        self.assertIn("origin/prod へ", s)
+        self.assertIn("強制 push", s)
+        self.assertIn("強制 push", self.push("git push -uf origin main"))
+        self.assertNotIn("強制 push", self.push("git push -o f origin main"))
+
+    def test_push_counts(self):
+        # 同じコマンドで先に commit するなら、その分が数に入っていないと書く。読めないブランチの数を 0 件と言わない
+        self.assertIn("先に打つ git commit の分は入っていない", self.push("git commit --allow-empty -m x && git push"))
+        self.assertIn("コミットの数は読み取れない", self.push("git push origin nothing"))
+        self.assertIn("どのブランチか読み取れない", self.push("git push origin $NO_SUCH_VAR_X"))
+        self.assertIn("main を push する（origin/main へ）", self.push('git push origin "$(git branch --show-current)"'))
+        self.assertIn("何回も動く", self.push("for i in 1 2; do git push; done"))
+
     def test_push_no_upstream(self):
         # R5：upstream がないときの文
         self.r("git", "switch", "-q", "-c", "fresh")
@@ -307,8 +322,7 @@ class Explain(unittest.TestCase):
 
     def test_gh_heredoc_and_quotes(self):
         # R6：heredoc の本文は読み取らず、題は引用符の中を 1 つとして読む。& で切らない
-        cmd = guard.strip_heredocs('gh pr create --title "guard の説明を足す" --base main --body "$(cat <<\'EOF\'\n本文\nEOF\n)"')
-        s = guard.explain_gh(cmd)
+        s = guard.explain_gh('gh pr create --title "guard の説明を足す" --base main --body "$(cat <<\'EOF\'\n本文\nEOF\n)"')
         self.assertIn("PR を作る：「guard の説明を足す」（main へ）。本文は heredoc（読み取らない）", s)
         self.assertIn("本文：「A & B」", guard.explain_gh('gh issue comment 3 --body "A & B"'))
 
@@ -339,6 +353,130 @@ class Explain(unittest.TestCase):
         self.assertIsNone(guard.decide({"tool_name": "mcp__slack-tmllab__slack_read_channel", "tool_input": {}}))
 
 
+class Reading(unittest.TestCase):
+    """シェルのコマンドの読み取り（2026-12-04。R の番号は PR #14 のレビューの指摘）"""
+
+    def ask(self, cmd, cwd="/"):
+        r = guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": cwd})
+        return r[1] if r and r[0] == "ask" else None
+
+    PUSH = [
+        # R1：for・if の中、前置き、引用符の付いた値やパス
+        "for i in 1 2; do git push -q; done", "if true; then git push; fi", "if a; then b; else git push; fi",
+        "{ git push; }", "! git push", "while ! git push; do sleep 1; done", "(cd x && git push)", "case $x in a) git push;; esac",
+        "f() { git push; }; f", "timeout 60 git push", "timeout -k 5 60 git push", "time git push", "nohup git push &", "command git push",
+        "nice -n 10 git push", "env A=1 git push", "sudo -u me git push", "echo a | xargs -n 1 git push origin",
+        "GIT_SSH_COMMAND='ssh -i k' git push", 'A="a b" git push', 'git -C "/path/a b" push', "git -C . --no-pager push",
+        # R2：heredoc でないもの、閉じていない heredoc
+        'cat <<< "hello"\ngit push', 'grep a <<<"hello"\ngit push', "echo $((1<<N))\ngit push", 'echo "a <<EOF" ; ls\ngit push',
+        "cat <<EOF\nabc\ngit push", "# see <<EOF\ngit push", "cat <<'E-1'\nabc\nE-1\ngit push", "cat <<EOF | tee x\na\nEOF\ngit push",
+        "python3 - <<'EOF' && git push\nx\nEOF",
+        # R3：行の折り返し
+        "git \\\n push", "git status && \\\n  git push", "a &&\n git push",
+        # R8：git・gh 自体のオプション、フルパス、文字列で渡したコマンド
+        "git -c a.b=c push", "/usr/bin/git push", "bash -c 'git push'", 'bash -lc "cd x && git push"', "eval 'git push'",
+        "bash <<'EOF'\ngit push\nEOF", 'echo "$(git push)"', "x=`git push`", "cat <<EOF\n$(git push)\nEOF", 'G="git -C /r"; $G push',
+        "diff <(git push) x",
+    ]
+    GH = [
+        "for n in 5 6; do gh issue comment $n -b x; done", "timeout 60 gh pr merge 1", "gh -R a/b pr merge 1", "gh pr -R a/b merge 1",
+        "gh issue --repo a/b comment 1 -b x", "gh pr new --fill", 'GH_TOKEN="a b" gh pr create', "gh pr create --title a \\\n --body b",
+        'gh pr comment 3 --body "a\nb"',
+    ]
+    NOT = [
+        # R9 と、確認の画面で見つかった形：引用符の中の文字はコマンドではない
+        "git commit -m 'x; git push を直す'", "git commit -m 'a\ngit push の確認'", "grep -n 'a|git push' f", 'rg "(git push)" .',
+        "python3 x.py | grep -E \"^'(git push|grep|git commit)\"", "echo git push", "git stash push -m x", "# git push",
+        "cat > x.md <<'MD'\ngit push\ngh pr merge 1\nMD", "python3 - <<'PY'\nrun(['x'])\n# (git push)\nPY", "command -v git push",
+        "gh pr view 1 --json comments", "gh pr list --search 'merge'", "[[ $x =~ ^(git push)$ ]]", "a=(git push)",
+    ]
+
+    def test_push_found(self):
+        for c in self.PUSH:
+            self.assertIn("push する", self.ask(c) or "", c)
+
+    def test_gh_found(self):
+        for c in self.GH:
+            self.assertRegex(self.ask(c) or "", "作る|マージする|コメントする", c)
+
+    def test_not_commands(self):
+        for c in self.NOT:
+            self.assertIsNone(self.ask(c), c)
+
+    def test_unreadable_asks(self):
+        self.assertIn("読み取れない", self.ask("git push 'a"))
+        self.assertIsNone(self.ask("echo 'a"))
+
+    def test_other_rules_use_it(self):
+        self.assertIn("消すもの：/Users/me/x", self.ask("if true; then rm -rf /Users/me/x; fi"))
+        self.assertIn("消すもの：/Users/me/a b", self.ask('rm "/Users/me/a b"'))
+        self.assertIsNone(self.ask("echo 'a; rm -rf /Users/me/x'"))
+        self.assertIsNone(guard.check_branch("git commit -m 'x; git switch -c a'", "/r", main_checkout=lambda p: True))
+        self.assertIsNotNone(guard.check_branch("if a; then git switch -c b; fi", "/r", main_checkout=lambda p: True))
+
+
+class TempPush(unittest.TestCase):
+    """送り先が一時の場所の中のリポジトリなら聞かない。打つ場所ではなく送り先で見る（2026-12-04）"""
+
+    def setUp(self):
+        import subprocess, tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.sh = lambda *a, cwd=self.tmp: subprocess.run(a, cwd=cwd, capture_output=True, text=True, check=True)
+        self.sh("git", "init", "-q", "--bare", "r.git")
+        self.sh("git", "init", "-q", "-b", "main", "w")
+        self.sh("git", "remote", "add", "origin", "../r.git", cwd=self.tmp + "/w")
+        self.sh("git", "init", "-q", "-b", "main", "hub")
+        self.sh("git", "remote", "add", "origin", "https://github.com/a/b.git", cwd=self.tmp + "/hub")
+
+    def asks(self, cmd, cwd=None):
+        r = guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": cwd or self.tmp})
+        return bool(r and r[0] == "ask" and "push" in r[1])
+
+    def test_existing(self):
+        self.assertFalse(self.asks("git push -u origin main", self.tmp + "/w"))
+        self.assertFalse(self.asks("git push", self.tmp + "/w"))
+        self.assertFalse(self.asks(f"git -C {self.tmp}/w push origin main", "/"))
+        self.assertFalse(self.asks(f"git push {self.tmp}/r.git main", self.tmp + "/w"))
+
+    def test_made_in_same_command(self):
+        # 確認の画面が出た、レビュー役のコマンドの形
+        d = self.tmp + "/new"
+        self.assertFalse(self.asks(
+            f'D={d}; mkdir -p $D/t; cd $D/t\ngit init -q --bare r.git; git init -q -b main "w"; cd w; git config user.name t; '
+            "git remote add origin ../r.git; git commit -q --allow-empty -m first; git push -q -u origin main", "/"))
+        self.assertFalse(self.asks(f"mkdir -p {d} && cd {d} && git init -q --bare r.git && git clone -q r.git c && cd c && git push origin main", "/"))
+
+    def test_github_from_temp(self):
+        # 打つ場所が一時の場所でも、送り先が GitHub なら聞く
+        self.assertTrue(self.asks("git push", self.tmp + "/hub"))
+        self.assertTrue(self.asks("git push https://github.com/a/b.git main", self.tmp + "/w"))
+        self.assertTrue(self.asks("git push git@github.com:a/b.git main", self.tmp + "/w"))
+        self.assertTrue(self.asks(f"cd {self.tmp}; git clone https://github.com/a/b.git q; cd q; git push"))
+
+    def test_destination_changed(self):
+        # 同じコマンドの中で送り先を変えうるときは聞く
+        w = self.tmp + "/w"
+        self.assertTrue(self.asks("git remote set-url origin https://github.com/a/b.git; git push origin main", w))
+        self.assertTrue(self.asks("git config remote.origin.pushurl https://github.com/a/b.git; git push origin main", w))
+        self.assertTrue(self.asks("git -c remote.origin.url=https://github.com/a/b.git push origin main", w))
+        self.assertTrue(self.asks(f"GIT_DIR={self.tmp}/hub/.git git push origin main", w))
+
+    def test_cd_may_fail(self):
+        # cd が失敗・省略されると、元のフォルダ（GitHub につながるリポジトリ）から送ってしまう
+        hub = self.tmp + "/hub"
+        self.assertTrue(self.asks(f"cd {self.tmp}/nothing; git push", hub))
+        self.assertTrue(self.asks(f"false && cd {self.tmp}/w; git push", hub))
+        self.assertTrue(self.asks(f"if a; then cd {self.tmp}/w; fi; git push", hub))
+        self.assertTrue(self.asks(f"rm -rf {self.tmp}/w; cd {self.tmp}/w; git push", hub))
+        self.assertTrue(self.asks(f"(cd {self.tmp}/w); git push", hub))
+        self.assertFalse(self.asks(f"cd {self.tmp}/w && git push", hub))
+
+    def test_branch_in_temp(self):
+        # 一時の場所の試しのリポジトリでは、worktree にせずブランチを切ってよい
+        self.assertIsNone(guard.check_branch("git switch -c feat", self.tmp + "/w"))
+        self.assertIsNone(guard.check_branch("git switch -c feat", "/r/.claude/worktrees/agent-a1/t", main_checkout=lambda p: True))
+
+
 class AskOnly(unittest.TestCase):
     """settings の ask のルールを外し、push・gh・送信は guard.py だけで聞く（2026-12-04）"""
 
@@ -355,7 +493,8 @@ class AskOnly(unittest.TestCase):
         finally:
             guard.decide = saved
             sys.stdin = sys.__stdin__
-        return json.loads(out.getvalue())["hookSpecificOutput"] if out.getvalue() else None
+        self.raw = out.getvalue()
+        return json.loads(self.raw)["hookSpecificOutput"] if self.raw else None
 
     def test_push_asks_even_when_broken(self):
         r = self.run_main({"tool_name": "Bash", "tool_input": {"command": "git push", "description": "x"}, "cwd": "/"}, broken=True)
@@ -363,6 +502,12 @@ class AskOnly(unittest.TestCase):
         self.assertIn("guard.py が落ちた", r["permissionDecisionReason"])
         r = self.run_main({"tool_name": "mcp__slack-tmllab__slack_send_message", "tool_input": {}}, broken=True)
         self.assertEqual(r["permissionDecision"], "ask")
+
+    def test_broken_surrogate(self):
+        # R4：壊れた絵文字（片方だけのサロゲート）で、書き出しに失敗して通らないように
+        r = self.run_main({"tool_name": "mcp__slack-tmllab__slack_send_message", "tool_input": {"message": "a\ud83d"}})
+        self.assertEqual(r["permissionDecision"], "ask")
+        self.assertTrue(self.raw.isascii())
 
     def test_other_passes_when_broken(self):
         self.assertIsNone(self.run_main({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/"}, broken=True))
