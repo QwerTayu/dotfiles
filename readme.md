@@ -432,6 +432,9 @@ git push
   「Scroll」で縦に並べ（見えているページだけを描く）、「Pages」で 1 ページずつ（←→ でめくる）。ファイルが書き換わったら（LaTeX のビルドなど）描き直す。
   文字は選べない（画像なので）。文字を選ぶときは「Preview」で既定のアプリで開く。
   どちらも、写した画像は `~/.config/herdr-app/cache/image-view/`・`pdf-view/` に置き、ペインを閉じると消す（残ったものは 1 日たつと消す）。
+  長い辺が 4096px を超える画像は、そのまま出すと真っ白になったので、Image View は縮めた PNG を出し、PDF View は細かさを下げて描く。
+  `herdr-app/tests/` に、mod の `main.js` を node で動かすテストがある（`herdr`・`gpui-kit`・`gpui-base` は `tests/mocks/` に差し替える）。
+  `node --import ./herdr-app/tests/register.mjs --test 'herdr-app/tests/*.test.mjs'` で動かす。
 - `~/.local/bin` は `bash_profile` で PATH に入れていて、`setup.sh` が dotfiles のスクリプト（`brew-check`、`chrome-window-names`、`gws`、`claude`）をここにリンクする。
 - Herdr アプリの space とタブの分け方（space 1 つ = リポジトリ 1 つ）は `herdr/readme.md` にまとめている。
 - Herdr アプリの色は VS Code の Dark Modern（`workbench.colorTheme`）に合わせている。

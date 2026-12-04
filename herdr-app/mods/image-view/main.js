@@ -15,6 +15,9 @@ const CACHE_REL = "cache/image-view";
 // そのまま描ける形式。ほか（HEIC・TIFF・AVIF・BMP・ICO）は sips で PNG にしてから描く
 const NATIVE = /\.(png|jpe?g|gif|webp|svg)$/i;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
+// 表示に使う画像の長い辺の上限（px）。6016x6016 の画像を image() に渡すと真っ白になったので、これより大きいものは縮めた PNG を出す。
+// 倍率や見出しの大きさは、元の画像の大きさで数える
+const MAX_SIDE = 4096;
 const HEADER_H = 34;
 const PAD = 16; // 画像のまわりの余白（px）
 const ZOOM_MIN = 0.05, ZOOM_MAX = 16;
@@ -129,9 +132,18 @@ export default class ImageView extends View {
           w = Number(size.stdout.match(/pixelWidth: (\d+)/)?.[1]) || 0;
           h = Number(size.stdout.match(/pixelHeight: (\d+)/)?.[1]) || 0;
         }
-        if (seq !== this.seq || file !== this.file) { exec("/bin/rm", ["-f", dest]); return; }
+        let path = rel, scaled = false;
+        if (ext !== "svg" && Math.max(w, h) > MAX_SIDE) {
+          const small = `${CACHE_REL}/${Date.now()}-${seq}-s.png`;
+          const z = await exec("/usr/bin/sips", ["-Z", String(MAX_SIDE), "-s", "format", "png", dest, "--out", `${appHome()}/${small}`], { timeout: 60000 });
+          exec("/bin/rm", ["-f", dest]);
+          if (z.code !== 0) throw new Error(z.stderr.trim() || "画像を縮められませんでした");
+          path = small;
+          scaled = true;
+        }
+        if (seq !== this.seq || file !== this.file) { exec("/bin/rm", ["-f", `${appHome()}/${path}`]); return; }
         const old = this.img;
-        this.img = { path: rel, w: w || 800, h: h || 600, bytes: Number(bytes), mtime, known: Boolean(w && h) };
+        this.img = { path, w: w || 800, h: h || 600, bytes: Number(bytes), mtime, known: Boolean(w && h), scaled };
         this.error = null;
         if (old) exec("/bin/rm", ["-f", `${appHome()}/${old.path}`]);
       } catch (e) {
@@ -211,7 +223,7 @@ export default class ImageView extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
     const zoom = this.zoom ?? this.fitZoom();
     const index = this.siblings.indexOf(this.file);
-    const info = this.img ? `${this.img.known ? `${this.img.w}×${this.img.h}` : "size ?"} · ${human(this.img.bytes)}` : "";
+    const info = this.img ? `${this.img.known ? `${this.img.w}×${this.img.h}` : "size ?"} · ${human(this.img.bytes)}${this.img.scaled ? ` · ${MAX_SIDE}px に縮めて表示` : ""}` : "";
 
     const header = h_flex().h(HEADER_H).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(div().flex_none().max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "Image View"))

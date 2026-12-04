@@ -15,6 +15,8 @@ import { props, watchFolder, pickFiles, exec, appHome, theme, settings, closeOve
 const CACHE_REL = "cache/pdf-view"; // image() は ~/.config/herdr-app からの相対パスで読む
 const MUTOOL = "/opt/homebrew/bin/mutool"; // Brewfile の mupdf-tools
 const DPI = 200; // 描く細かさ。幅 1000px ほどで出しても、Retina でぼやけない
+// 描いた PNG の長い辺の上限（px）。これより大きい画像は image() で真っ白になったので、大きなページ（ポスターなど）は細かさを下げて描く
+const MAX_SIDE = 4096;
 const CHUNK = 8; // 一度に描くページ数。描けたぶんから出す
 const HEADER_H = 34;
 const GAP = 14; // ページの間（px）
@@ -159,7 +161,9 @@ export default class PdfView extends View {
         for (const from of order) {
           if (from >= n) continue;
           const to = Math.min(n, from + CHUNK); // [from, to)
-          const r = await exec(MUTOOL, ["draw", "-q", "-r", String(DPI), "-o", `${out}/p-%d.png`, file, `${from + 1}-${to}`], { timeout: 120000 });
+          const big = Math.max(...sizes.slice(from, to).map((s) => Math.max(s.w, s.h)));
+          const dpi = Math.max(1, Math.min(DPI, Math.floor((MAX_SIDE * 72) / big)));
+          const r = await exec(MUTOOL, ["draw", "-q", "-r", String(dpi), "-o", `${out}/p-%d.png`, file, `${from + 1}-${to}`], { timeout: 120000 });
           if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           if (r.code !== 0) throw new Error(r.stderr.trim() || "PDF を描けませんでした");
           // 描いた PNG の大きさで、ページの縦横比を直す
@@ -170,7 +174,7 @@ export default class PdfView extends View {
             const p = block.match(/^(\S.*)\n/)?.[1];
             const i = Number(p?.match(/\/p-(\d+)\.png$/)?.[1]) - 1;
             const w = Number(block.match(/pixelWidth: (\d+)/)?.[1]), h = Number(block.match(/pixelHeight: (\d+)/)?.[1]);
-            if (i >= 0 && i < n && w && h) this.sizes[i] = { w: (w * 72) / DPI, h: (h * 72) / DPI };
+            if (i >= 0 && i < n && w && h) this.sizes[i] = { w: (w * 72) / dpi, h: (h * 72) / dpi };
           }
           if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           for (let i = from; i < to; i++) this.pngs[i] = `${rel}/p-${i + 1}.png`;
