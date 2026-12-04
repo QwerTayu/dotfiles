@@ -82,11 +82,6 @@ if command -v op >/dev/null; then
   echo "completion: ~/.local/share/bash-completion/completions/op"
 fi
 
-# launchd のジョブを登録する（brew-check: 毎日 10:00 に Homebrew の更新を通知、
-# chrome-window-names: 30 秒ごとに Chrome のウィンドウへ profile 名を付ける、
-# cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
-# cc-calendar: ログインしたときに cc-calendar を http://127.0.0.1:18765 で裏で起動する）
-# （plist はリンクではなくコピー。plist を変えたら setup.sh を実行し直す）
 # launchctl bootout は、ジョブを外し終わる前に返ることがある。外し終わる前に bootstrap すると「Bootstrap failed: 5」で
 # 失敗し、set -e で setup.sh がそこで止まる（ジョブは外れたまま）。外し終わるのを 5 秒まで待ってから登録し、
 # それでも失敗したら 1 秒おいて 1 回やり直す。やり直しても失敗したら知らせて、setup.sh は続ける
@@ -106,6 +101,12 @@ load_agent() {
   fi
   echo "launchd: $label"
 }
+
+# launchd のジョブを登録する（brew-check: 毎日 10:00 に Homebrew の更新を通知、
+# chrome-window-names: 30 秒ごとに Chrome のウィンドウへ profile 名を付ける、
+# cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
+# cc-calendar: ログインしたときに cc-calendar を http://127.0.0.1:18765 で裏で起動する）
+# （plist はリンクではなくコピー。plist を変えたら setup.sh を実行し直す）
 mkdir -p "$HOME/Library/LaunchAgents"
 for src in "$DOTFILES"/launchd/*.plist; do
   label="$(basename "$src" .plist)"
