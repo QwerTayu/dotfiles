@@ -456,6 +456,13 @@ class Explain(unittest.TestCase):
             self.assertIn("読んでいない", s, c)
         self.assertIn("古い本文", guard.explain_gh(f'S={self.tmp}; gh api repos/a/b/pulls/3/reviews --input "$S/r.json"', "/"))
 
+    def test_gh_api_number_substituted(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("マージする", gh("gh api -X PUT repos/a/b/pulls/$(gh pr view --json number -q .number)/merge"))
+        self.assertIn("マージする", gh('N=$(gh pr view --json number -q .number); gh api -X PUT "repos/a/b/pulls/$N/merge"'))
+        self.assertIn("マージする", gh("gh api -X PUT repos/a/b/pulls/${a[0]}/merge"))
+        self.assertNotIn("作る", gh("gh api repos/a/b/issues/$(cat n)/labels -f 'labels[]=bug'"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",

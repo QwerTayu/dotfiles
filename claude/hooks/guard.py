@@ -1260,7 +1260,7 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
         return None
     if method in ("GET", "HEAD") or not (re.search(r"(?:^|/)(?:pulls|issues)(?:/|$|\?)", end) or api_unclear(end)):
         return None
-    m = re.search(r"(?:repos/(.+?)/)?(pulls|issues)(?:/(\d+|\$\{?\w+\}?))?(?=/|$|\?)(.*)", end, re.S)
+    m = re.search(r"(?:repos/(.+?)/)?(pulls|issues)(?:/(\d+|\$\(.*?\)|\$\{[^}]*\}|\$\w+))?(?=/|$|\?)(.*)", end, re.S)
     if not m:
         return f"GitHub の API で書き込む：{method} {end}（宛先を読み取れない）"
     repo, kind, num, rest = m.groups()
@@ -1280,7 +1280,7 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
                "作る" if not num else "書き込む")
     else:
         target = "のコメント" if "/comments" in rest else "のレビュー" if "/reviews" in rest else ""
-        act = "マージする" if rest == "/merge" else {"PATCH": "書き換える", "PUT": "書き換える", "DELETE": "消す"}.get(method, method)
+        act = "マージする" if rest.endswith("/merge") else {"PATCH": "書き換える", "PUT": "書き換える", "DELETE": "消す"}.get(method, method)
         what += target
     joint = " を" if act in ("作る", "マージする", "書き換える", "消す") else " に"
     text = f"{what}{joint}{act}（gh api の {method} {preview(end, 90)}。相手に通知が飛ぶことがある）"
