@@ -396,6 +396,38 @@ class Explain(unittest.TestCase):
         self.assertIn("issue 5 にコメントする", gh("gh issue comment -b 3 5"))
         self.assertIn("本文は標準入力", gh("gh pr comment 3 --body-file - <<'EOF'\nx\nEOF"))
 
+    def test_gh_api(self):
+        # gh api での PR・issue への書き込み（2026-12-04、PR #14 のレビューの指摘）。形は過去に打ったものから
+        import json
+        gh = lambda c: guard.explain_gh(c, self.tmp)  # noqa: E731
+        s = gh("gh api repos/a/b/pulls/39/comments/467/replies -f body='直しました。'")
+        self.assertIn("PR 39（a/b） に返信する", s)
+        self.assertIn("本文：「直しました。」", s)
+        Path(self.tmp, "r.json").write_text(json.dumps({"event": "APPROVE", "body": "よいです", "comments": [{}, {}]}))
+        s = gh("gh api -X POST repos/a/b/pulls/73/reviews --input r.json --jq .id")
+        self.assertIn("PR 73（a/b） にレビューを投稿する", s)
+        self.assertIn("承認。行へのコメント 2 件。本文：「よいです」", s)
+        self.assertIn("まだ読めない", gh("gh api -X POST repos/a/b/pulls/73/reviews --input none.json"))
+        self.assertIn("標準入力", gh("gh api repos/a/b/pulls/73/reviews --input - <<'EOF'\n{}\nEOF"))
+        self.assertIn("issue 52（a/b） にコメントする", gh("gh api --method=POST /repos/a/b/issues/52/comments -f body=x"))
+        self.assertIn("PRのコメント を書き換える", gh("gh api -XPATCH repos/a/b/pulls/comments/46 -f body=x").replace("（a/b）", ""))
+        self.assertIn("のコメント を消す", gh("gh api -X DELETE repos/a/b/pulls/comments/46"))
+        self.assertIn("PR 5（a/b） をマージする", gh("gh api -X PUT repos/a/b/pulls/5/merge"))
+        self.assertIn("PR $n（a/b） に返信する", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
+        self.assertIn("何回も動く", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
+        self.assertIn("返信する", gh('reply() { gh api "repos/a/b/pulls/9/comments/$1/replies" -f body="$2"; }; reply 46 直した'))
+        self.assertIn("書き込む", gh("gh api graphql -f query='mutation { x }'"))
+        self.assertIn("書き込みかもしれない", gh("gh api graphql -F query=@q.graphql"))
+        self.assertIn("宛先を読み取れない", gh("gh api -X POST $URL -f body=x"))
+
+    def test_gh_api_read_ok(self):
+        for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
+                  "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
+                  "echo 'gh api -X POST repos/a/b/pulls/3/reviews'"):
+            self.assertIsNone(guard.decide({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}), c)
+        self.assertTrue(guard.looks_outward("gh api -X POST repos/a/b/pulls/3/reviews 'a"))
+        self.assertFalse(guard.looks_outward("gh api repos/a/b/pulls/3/reviews 'a"))
+
     def test_mcp(self):
         # R8：引数名をツールごとに当てにせず、渡されたものを全部出す（宛先などを先に）
         r = guard.decide({"tool_name": "mcp__slack-tmllab__slack_send_message",

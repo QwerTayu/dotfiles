@@ -567,7 +567,7 @@ class Shell:
         r, args = self.root, c.words[1:]
         at = lambda p: os.path.normpath(os.path.join(c.cwd, p))  # noqa: E731
         if c.name.startswith("$") or (c.name == "git" and git_parts(c)[1].startswith("$")) or (
-                c.name == "gh" and any(p.startswith("$") for p in gh_parts(c)[0])):
+                c.name == "gh" and gh_parts(c)[0][:1] != ["api"] and any(p.startswith("$") for p in gh_parts(c)[0])):
             r.opaque = True
         if c.name in SHELLS:
             i, code, stdin = 0, False, False
@@ -966,7 +966,7 @@ def summarize(cmd: str, cwd: str = "/") -> str:
         if c.name == "git":
             name = f"git {git_parts(c)[1]}".strip()
         elif c.name == "gh":
-            name = " ".join(["gh", *gh_parts(c)[0]])
+            name = " ".join(["gh", *gh_parts(c)[0]]) if gh_parts(c)[0][:1] != ["api"] else "gh api"
         elif c.name in ("brew", "npm", "uv", "mise"):
             name = " ".join([c.name, *[w for w in c.words[1:] if re.fullmatch(r"[a-z][a-z-]*", w)][:1]])
         else:
@@ -1202,10 +1202,90 @@ def gh_parts(c: Cmd) -> tuple[list[str], list[str], str | None]:
     return pick, w[i:], repo or flag(w[i:], "-R", "--repo")
 
 
+API_LONG = ("--method", "--field", "--raw-field", "--header", "--jq", "--template", "--input", "--cache", "--hostname", "--preview")
+API_EVENTS = {"APPROVE": "承認", "REQUEST_CHANGES": "修正の依頼", "COMMENT": "コメント"}
+
+
+def api_parts(c: Cmd) -> tuple[str, str, dict, str | None] | None:
+    """gh api のコマンドの (メソッド, 宛先, -f・-F の中身, --input のファイル)。"""
+    if gh_parts(c)[0][:1] != ["api"]:
+        return None
+    args, method, fields, file, i = c.words[c.words.index("api") + 1:], None, {}, None, 0
+    ends = positional(args, "XfFHqtp", API_LONG)
+    while i < len(args):
+        m = re.fullmatch(r"(?:(-[XfF])|(--(?:method|raw-field|field|input))(?==|$))=?(.*)", args[i], re.S)
+        i += 1
+        if not m:
+            continue
+        name, val = m.group(1) or m.group(2), m.group(3)
+        if not val:
+            val = args[i] if i < len(args) else ""
+            i += 1
+        if name in ("-X", "--method"):
+            method = val.upper()
+        elif name == "--input":
+            file = val
+        else:
+            key, _, v = val.partition("=")
+            fields[key] = v
+    return method or ("POST" if fields or file else "GET"), ends[0] if ends else "", fields, file
+
+
+def explain_api(c: Cmd) -> str | None:
+    """gh api で PR・issue に書き込むとき（コメント・返信・レビュー・編集・マージなど）の説明。読むだけなら None。"""
+    method, end, fields, file = api_parts(c) or ("GET", "", {}, None)
+    if end.strip("/") == "graphql":
+        query = fields.get("query", "")
+        if "mutation" in query:
+            return f"GitHub の API（graphql）で書き込む：{preview(query)}"
+        if file or query.startswith(("@", "$", "__HEREDOC__")):
+            return "GitHub の API（graphql）を呼ぶ（中身を読み取れないので、書き込みかもしれない）"
+        return None
+    if method in ("GET", "HEAD") or not (re.search(r"(?:^|/)(?:pulls|issues)(?:/|$|\?)", end) or end.startswith("$")):
+        return None
+    m = re.search(r"(?:repos/(.+?)/)?(pulls|issues)(?:/(\d+|\$\{?\w+\}?))?(?=/|$|\?)(.*)", end, re.S)
+    if not m:
+        return f"GitHub の API で書き込む：{method} {end}（宛先を読み取れない）"
+    repo, kind, num, rest = m.groups()
+    what = {"pulls": "PR", "issues": "issue"}[kind] + (f" {num}" if num else "") + (f"（{repo}）" if repo else "")
+    data = dict(fields)
+    if file and file != "-" and "$" not in file:
+        try:
+            with open(os.path.join(c.cwd, file), encoding="utf-8") as f:
+                data.update(json.load(f))
+        except (OSError, ValueError, TypeError):
+            pass
+    if method == "POST":
+        act = ("返信する" if rest.endswith("/replies") else "レビューを投稿する" if rest.endswith("/reviews") else
+               "リアクションを付ける" if rest.endswith("/reactions") else "コメントする" if rest.endswith("/comments") else
+               "作る" if not num else "書き込む")
+    else:
+        target = "のコメント" if "/comments" in rest else "のレビュー" if "/reviews" in rest else ""
+        act = "マージする" if rest == "/merge" else {"PATCH": "書き換える", "PUT": "書き換える", "DELETE": "消す"}.get(method, method)
+        what += target
+    joint = " を" if act in ("作る", "マージする", "書き換える", "消す") else " に"
+    text = f"{what}{joint}{act}（gh api の {method} {preview(end, 90)}。相手に通知が飛ぶことがある）"
+    if isinstance(data.get("event"), str):
+        text += f"。{API_EVENTS.get(data['event'], data['event'])}"
+    if isinstance(data.get("comments"), list):
+        text += f"。行へのコメント {len(data['comments'])} 件"
+    body = data.get("title") or data.get("body")
+    if isinstance(body, str) and body:
+        text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else f"。本文はファイル {body[1:]}" if body.startswith("@")
+                 else f"。本文：「{preview(body)}」")
+    elif file and len(data) == len(fields):
+        text += "。中身は標準入力（読み取らない）" if file == "-" else f"。中身はファイル {file}（まだ読めない）"
+    return text
+
+
 def explain_gh(cmd: str, cwd: str = "/") -> str | None:
     parts = []
     for c in commands(cmd, cwd, "gh"):
         pick, words, repo = gh_parts(c)
+        api = explain_api(c)
+        if api:
+            parts.append(api + ("。くり返しの中なので、何回も動く" if c.loop else ""))
+            continue
         if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in ("create", "new", "merge", "comment", "review", "close"):
             continue
         kind, verb = pick
@@ -1245,8 +1325,13 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
 LOOSE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b|\bgh\b[^;&|\n]*\b(?:pr|issue)\b[^;&|\n]*\b(?:create|new|merge|comment|review|close)\b")
 
 
+LOOSE_API = re.compile(r"\bgh\b[^;&|\n]*\bapi\b[^;&|\n]*(?:\b(?:pulls|issues)\b|\bgraphql\b)")
+LOOSE_WRITE = re.compile(r"\s(?:-X|--method|-f|-F|--field|--raw-field|--input)\b|\bmutation\b")
+
+
 def looks_outward(cmd: str) -> bool:
-    return bool(LOOSE.search(cmd.replace("\\\n", " ")))
+    flat = cmd.replace("\\\n", " ")
+    return bool(LOOSE.search(flat) or (LOOSE_API.search(flat) and LOOSE_WRITE.search(flat)))
 
 
 LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
@@ -1261,7 +1346,7 @@ def explain_opaque(cmd: str, cwd: str) -> str | None:
         return None
     push = re.search(r"\bgit\b", cmd) and re.search(r"(?<!stash )\bpush\b", cmd)
     gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|merge|comment|review|close)\b", cmd)
-    if not push and not gh:
+    if not push and not gh and not (LOOSE_API.search(cmd) and LOOSE_WRITE.search(cmd)):
         return None
     return "中身を読み取れないコマンド（変数・パイプ・heredoc で渡すもの）があり、push か gh の書き込みが入っているらしい。コマンドを見て判断する"
 
