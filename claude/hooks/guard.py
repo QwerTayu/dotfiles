@@ -1340,16 +1340,20 @@ def fail_closed(d: dict) -> bool:
 
 
 def main():
-    d = {}
     try:
         d = json.load(sys.stdin)
+        assert isinstance(d, dict)
+    except Exception as e:  # 何を打つのかも分からない：失敗で終わり、onFailure に任せる（Bash と送信は止まり、Write・Edit は通る）
+        print(f"guard.py: 入力を読めない：{type(e).__name__}", file=sys.stderr)
+        sys.exit(1)
+    try:
         res = decide(d)
     except Exception as e:
         print(f"guard.py: {e}", file=sys.stderr)
         # ほかの操作は、フックの失敗で作業を止めない。push・gh・送信は settings のルールがないので、落ちても聞く（2026-12-04）
         try:
             res = ("ask", f"guard.py が落ちたので、中身を説明できない（{type(e).__name__}: {e}）。コマンドを見て判断する") \
-                if isinstance(d, dict) and fail_closed(d) else None
+                if fail_closed(d) else None
         except Exception:
             res = None
         if not res:

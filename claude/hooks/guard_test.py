@@ -621,6 +621,13 @@ class AskOnly(unittest.TestCase):
         r = self.run_main({"tool_name": "mcp__slack-tmllab__slack_send_message", "tool_input": {}}, broken=True)
         self.assertEqual(r["permissionDecision"], "ask")
 
+    def test_broken_input(self):
+        # 入力を読めないときは、0 と 2 以外で終わる（onFailure: block で、Bash と送信が止まる）
+        import subprocess
+        for text in ("", "{bad", "[]"):
+            r = subprocess.run([sys.executable, "-I", "-B", guard.__file__], input=text, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), text)
+
     def test_broken_surrogate(self):
         # R4：壊れた絵文字（片方だけのサロゲート）で、書き出しに失敗して通らないように
         r = self.run_main({"tool_name": "mcp__slack-tmllab__slack_send_message", "tool_input": {"message": "a\ud83d"}})
