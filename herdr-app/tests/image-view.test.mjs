@@ -111,3 +111,18 @@ test("変換の途中で閉じたら、作りかけのファイルも消す（�
   const later = state.log.find((c) => c[0] === "/bin/sh");
   assert.ok(later && later.includes(dest), "閉じたあとに書き終わる分を、あとで消していない");
 });
+
+test("縮小に失敗しても、写したファイルと作りかけのファイルを残さない", async () => {
+  reset(null);
+  const base = handler({ files: ["big.jpg"], px: [6016, 6016], bytes: 20 * MB });
+  reset(async (cmd, args) => (cmd.endsWith("sips") && args.includes("-Z") ? fail("boom") : base(cmd, args)), { file: "/d/big.jpg" });
+  const v = new ImageView();
+  v.init({}, makeCx());
+  await tick();
+  assert.match(v.error, /boom/);
+  const dest = state.log.find((c) => c[0] === "/bin/cp").at(-1);
+  const out = state.log.find((c) => c[0].endsWith("sips") && c.includes("-Z")).at(-1);
+  assert.ok(removed().includes(dest), `写した ${dest} が残る`);
+  assert.ok(removed().includes(out), `作りかけの ${out} が残る`);
+  assert.equal(v.making.size, 0);
+});

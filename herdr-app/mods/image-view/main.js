@@ -169,6 +169,8 @@ export default class ImageView extends View {
         this.error = null;
         if (old) exec("/bin/rm", ["-f", `${appHome()}/${old.path}`]);
       } catch (e) {
+        // 写したファイル（縮める前の大きなもの）を残さない
+        if (this.making.has(dest)) { exec("/bin/rm", ["-f", dest]); this.forget(dest); }
         if (seq !== this.seq) return;
         if (this.img) exec("/bin/rm", ["-f", `${appHome()}/${this.img.path}`]);
         this.img = null;
@@ -188,7 +190,11 @@ export default class ImageView extends View {
       const out = this.make(`${appHome()}/${rel}`);
       const format = alpha ? ["-s", "format", "png"] : ["-s", "format", "jpeg", "-s", "formatOptions", "90"];
       const r = await exec("/usr/bin/sips", ["-Z", String(side), ...format, src, "--out", out], { timeout: 60000 });
-      if (r.code !== 0) throw new Error(r.stderr.trim() || "画像を縮められませんでした");
+      if (r.code !== 0) {
+        exec("/bin/rm", ["-f", out]);
+        this.forget(out);
+        throw new Error(r.stderr.trim() || "画像を縮められませんでした");
+      }
       const size = Number((await exec("/usr/bin/stat", ["-f", "%z", out])).stdout.trim());
       if (size <= MAX_BYTES) return rel;
       exec("/bin/rm", ["-f", out]);
