@@ -406,6 +406,17 @@ class Reading(unittest.TestCase):
     def test_unreadable_asks(self):
         self.assertIn("読み取れない", self.ask("git push 'a"))
         self.assertIsNone(self.ask("echo 'a"))
+        for c, w in (("rm -r /Users/x/y\necho 'a", "rm"), ("git switch -q -c a\necho 'a", "ブランチを切る"),
+                     ("brew install node\necho 'a", "brew install"), ("gws drive files\necho 'a", "gws"), ("hc ls\necho 'a", "hc")):
+            self.assertIn(w + ("が" if w != "ブランチを切る" else ""), self.ask(c) or "", c)
+
+    def test_case(self):
+        # case は、$( ) の中でも、(a) の形でも、a|b でも読む
+        self.assertIn("消すもの：/Users/x/y", self.ask("x=$(case a in a) echo 1;; esac); rm -r /Users/x/y"))
+        for c in ("case $x in (a) git push;; esac", "case $x in\n a|b) echo 1;;\n (c) git push;;\nesac", "case $x in a) echo 1;; esac; git push",
+                  'x="$(for i in a; do case $i in a) git push;; esac; done)"', "case $x in a) (git push);; esac", "case a in a) case b in b) :;; esac; git push;; esac"):
+            self.assertIn("push する", self.ask(c) or "", c)
+        self.assertIsNone(self.ask("case $x in push) echo git;; git) echo push;; esac"))
 
     def test_other_rules_use_it(self):
         self.assertIn("消すもの：/Users/me/x", self.ask("if true; then rm -rf /Users/me/x; fi"))

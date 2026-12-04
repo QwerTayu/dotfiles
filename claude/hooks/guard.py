@@ -122,7 +122,7 @@ class Shell:
             self.sure, self.loop, self.quiet = parent.is_sure(), parent.loop, False
             if self.nest > 20:
                 raise Unreadable("入れ子が深すぎる")
-        self.sure_chain, self.case = None, 0
+        self.sure_chain, self.case, self.pat = None, 0, False  # pat：case の a) を待っている
         self.words: list[tuple] = []         # (語, 最初に引用符があった位置)
         self.buf, self.q, self.redir = None, None, None
         self.holder: dict = {}
@@ -324,18 +324,25 @@ class Shell:
                 self.redir = op
                 self.i += len(op)
             elif c in ";&|":
-                op = c + nxt if c + nxt in ("&&", "||", ";;", "|&") else c
+                op = re.compile(r";;&|;;|;&|&&|\|\||\|&|.").match(s, self.i).group(0)
                 self.end_cmd(op)
                 self.i += len(op)
+                self.pat = self.pat or (self.case > 0 and op in (";;", ";&", ";;&"))
+            elif c == "(" and self.opens_case() and self.words[-1] == ("in", None):  # case $x in (a)
+                self.end_cmd(";")
+                self.i += 1
+            elif c == "(" and self.pat and not self.words:
+                self.i += 1
             elif c == "(":
                 self.paren()
             elif c == ")":
                 self.end_word()
                 self.i += 1
-                if self.words and self.words[0] == ("case", None):
+                if self.opens_case():  # 1 行の case $x in a)
                     self.end_cmd(";")
-                elif self.case:  # case の a) の部分
-                    self.words = []
+                    self.pat = False
+                elif self.pat and self.words[:1] != [("esac", None)]:  # case の a) の部分
+                    self.words, self.pat = [], False
                 else:
                     self.end_cmd(";")
                     if closer == ")":
@@ -349,6 +356,10 @@ class Shell:
         self.end_cmd("\n")
         if closer:
             raise Unreadable("( が閉じていない")
+
+    def opens_case(self) -> bool:
+        rest = [x for x in self.words if not (x[1] is None and x[0] in LEAD)]
+        return rest[:1] == [("case", None)] and self.words.index(rest[0]) == len(self.words) - len(rest)
 
     # --- コマンド ---
 
@@ -365,6 +376,8 @@ class Shell:
         self.end_word()
         self.redir = None
         words, holder, self.words, self.holder = self.words, self.holder, [], {}
+        if self.pat and words[:1] != [("esac", None)]:
+            words = []  # case の a|b) の a
         before = self.state()
         if words and not self.quiet:
             self.simple(words, holder)
@@ -392,12 +405,14 @@ class Shell:
             if w == "case":
                 self.case += 1
                 self.block += 1
+                self.pat = True
                 return
             if w in ("if", "while", "until", "{"):
                 self.block += 1
             elif w in ("fi", "}", "esac", "done"):
                 self.block -= 1
                 self.case -= w == "esac"
+                self.pat = self.pat and w != "esac"
                 self.loop -= w == "done"
             elif w == "do":
                 self.loop += 1
@@ -1041,10 +1056,20 @@ def looks_outward(cmd: str) -> bool:
     return bool(LOOSE.search(cmd.replace("\\\n", " ")))
 
 
+LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
+               ("brew install", r"\bbrew\s+(?:re)?install\b"), ("gws", r"\bgws\s+\w"), ("hc", r"(?:^|[\s;&|(])hc\s+\w"),
+               ("herdr-core hold", r"\bherdr-core\s+hold\b")]
+
+
 def explain_unreadable(cmd: str, cwd: str) -> str | None:
-    if parse(cmd, cwd) is None and looks_outward(cmd):
-        return "コマンドの形を読み取れないが、push か gh の書き込みが入っているらしい。コマンドを見て判断する"
-    return None
+    """読み取れないときは、ほかの判定が何も見ないので、文字だけで見て聞く。bash は、構文エラーの前の行までは動かす。"""
+    if parse(cmd, cwd) is not None:
+        return None
+    flat = cmd.replace("\\\n", " ")
+    found = (["push か gh の書き込み"] if looks_outward(cmd) else []) + [name for name, pat in LOOSE_LOCAL if re.search(pat, flat)]
+    if not found:
+        return None
+    return f"コマンドの形を読み取れないが、{'・'.join(found)}が入っているらしい。コマンドを見て判断する"
 
 
 # 先に出す引数（宛先・題・時刻）。ここにないものも、渡されたものは全部出す（引数名をツールごとに当てにしない）
