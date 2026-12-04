@@ -185,11 +185,12 @@ export default class ImageView extends View {
   // それでも大きければ、縦横を 3/4 ずつ縮めて、収まるまで繰り返す。返すのは ~/.config/herdr-app からの相対パス
   async shrink(src, side, seq) {
     const alpha = /hasAlpha: yes/.test((await exec("/usr/bin/sips", ["-g", "hasAlpha", src])).stdout);
-    for (let k = 0; k < 8 && side >= 16; k++, side = Math.floor((side * 3) / 4)) {
+    // 縦横がわからない（side が 0）ときは、1 回目は -Z を付けずに形式だけを変え、できたものの縦横から縮め始める
+    for (let k = 0; k < 8 && (k === 0 || side >= 16); k++, side = Math.floor((side * 3) / 4)) {
       const rel = `${CACHE_REL}/${Date.now()}-${seq}-s${k}.${alpha ? "png" : "jpg"}`;
       const out = this.make(`${appHome()}/${rel}`);
       const format = alpha ? ["-s", "format", "png"] : ["-s", "format", "jpeg", "-s", "formatOptions", "90"];
-      const r = await exec("/usr/bin/sips", ["-Z", String(side), ...format, src, "--out", out], { timeout: 60000 });
+      const r = await exec("/usr/bin/sips", [...(side ? ["-Z", String(side)] : []), ...format, src, "--out", out], { timeout: 60000 });
       if (r.code !== 0) {
         exec("/bin/rm", ["-f", out]);
         this.forget(out);
@@ -197,6 +198,10 @@ export default class ImageView extends View {
       }
       const size = Number((await exec("/usr/bin/stat", ["-f", "%z", out])).stdout.trim());
       if (size <= MAX_BYTES) return rel;
+      if (!side) {
+        const got = await exec("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", out]);
+        side = Math.max(Number(got.stdout.match(/pixelWidth: (\d+)/)?.[1]) || 0, Number(got.stdout.match(/pixelHeight: (\d+)/)?.[1]) || 0);
+      }
       exec("/bin/rm", ["-f", out]);
       this.forget(out);
     }

@@ -126,3 +126,12 @@ test("縮小に失敗しても、写したファイルと作りかけのファ�
   assert.ok(removed().includes(out), `作りかけの ${out} が残る`);
   assert.equal(v.making.size, 0);
 });
+
+test("縦横がわからない 16MiB 超の画像も、形式を変えて小さくする", async () => {
+  const { v } = await open("/d/odd.webp", { files: ["odd.webp"], px: [0, 0], bytes: 20 * MB, out: () => 5 * MB });
+  assert.equal(v.error, null, v.error);
+  const conv = state.log.find((c) => c[0].endsWith("sips") && c.includes("jpeg"));
+  assert.ok(conv, "JPEG にしていない");
+  assert.ok(!conv.includes("-Z"), "縦横がわからないのに -Z を付けた");
+  assert.match(v.img.path, /-s0\.jpg$/);
+});
