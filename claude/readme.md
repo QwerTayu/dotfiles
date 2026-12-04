@@ -78,7 +78,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | フック | スクリプト | すること |
 |---|---|---|
 | PreToolUse（Bash・Write・Edit） | `guard.py` | 決まりに反するコマンドを打つ前に止める（下の表） |
-| PreToolUse（送信系の MCP：Slack・Gmail・Calendar） | `guard.py` | 確認の画面に、宛先と本文の頭を出す |
+| PreToolUse（送信系の MCP：Slack・Gmail・Calendar） | `guard.py` | 確認の画面に、渡された引数を全部（宛先などを先に）出す |
 | Stop | `worklog-check.sh` | 記録していないターンでファイルを書き換えたかコミットしていたら、工数の記録を 1 回促す |
 
 `guard.py` が見るもの。決まりの文（CLAUDE.md・`~/.claude/rules/mistakes.md`）は残し、フックは読み落としたときの備えにする。
@@ -99,7 +99,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 - フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。
 - guard.py が聞くときは、理由のあとに「このコマンドの中身」として、サブコマンドを数えて日本語で並べる（例：`cd（移動） 1 つ、rm（消す） 1 つ、git commit 1 つ`）。
 - settings の ask に当たる操作にも、確認の画面に説明を出す（ask のルールはそのまま残す）。
-  - `git push`：どのリポジトリのどのブランチを、どこへ送るか。送るコミットの数と一覧（8 件まで）、Co-Authored-By 付きの数、強制 push かどうか。`--delete` なら消すブランチ。
-  - `gh pr`・`gh issue` の create・merge・comment・review・close：題、送り先、マージの仕方、コメントの頭。
-  - Slack の送信・予約送信、Gmail の送信・返信・転送、Calendar の予定の作成・変更・削除・出欠：宛先と本文の頭。settings.json の PreToolUse の matcher と、guard.py の `SEND_TOOLS` をそろえる。
+  - `git push`：どのリポジトリのどのブランチを、どこへ送るか（`HEAD`・`src:dst`・`+`・`:dst` の refspec も読む）。送るコミットの数と一覧（8 件まで）、Co-Authored-By 付きの数、強制 push かどうか。削除、タグ、`--all`・`--mirror`、upstream がないときは、それぞれそう書く。リポジトリが読めないときは件数を出さない。
+  - `gh pr`・`gh issue` の create・merge・comment・review・close：題、送り先、マージの仕方（`--delete-branch`・`--admin`・`--auto` も）、承認か修正の依頼か、本文の頭。本文を heredoc で渡したときは読み取らず、そう書く。
+  - Slack の送信・予約送信、Gmail の送信・返信・転送、Calendar の予定の作成・変更・削除・出欠：渡された引数を全部出す（宛先・題・時刻などを先に）。引数名はツールごとに違うので、決め打ちしない。settings.json の PreToolUse の matcher と、guard.py の `SEND_TOOLS` をそろえる。
 - 2026-12-04 に、この 1 週間の Bash（約 7,000 回）に当てて確かめた。止まるのは description のない 47 回と、10 月の事故と同じ形の heredoc 1 回。rm で聞くのは約 100 回（前は rm を全部聞いていた）。
