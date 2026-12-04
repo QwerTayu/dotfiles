@@ -343,7 +343,7 @@ def summarize(cmd: str) -> str:
 
 # ---------- 説明（description）のないコマンド ----------
 
-# settings.json の ask に当たり、確認の画面が出るコマンド
+# guard.py が聞く、外へ出すコマンド（settings の ask のルールは外してある。ルールがあると確認の画面にこの説明が出ないため。2026-12-04）
 ASK_RULES = re.compile(CMD + r"(?:git\s+(?:-C\s+\S+\s+)?push|gh\s+(?:pr|issue)\s+(?:create|merge|comment|review|close))\b")
 
 
@@ -454,8 +454,8 @@ def explain_push(cmd: str, cwd: str) -> str | None:
                 head = (f"{repo} の {src} を push する（{target} へ{'' if exists else '。新しいブランチ'}）。"
                         f"コミット {len(commits)} 件、うち Co-Authored-By 付き {n_co} 件"
                         + ("。強制 push（リモートの履歴を書き換える）" if f else ""))
-                parts.append(head + "".join(f"\n　　{c}" for c in commits[:8]) + ("\n　　…" if len(commits) > 8 else ""))
-    return "\n　".join(parts) if parts else None
+                parts.append(head + "".join(f"\n    {c}" for c in commits[:8]) + ("\n    …" if len(commits) > 8 else ""))
+    return "\n  ".join(parts) if parts else None
 
 
 def flag(words: list[str], *names: str) -> str | None:
@@ -520,7 +520,7 @@ def explain_gh(cmd: str) -> str | None:
         else:
             c = flag(words, "--comment", "-c")
             parts.append(f"{what} を閉じる" + (f"。コメント：「{preview(c)}」" if c else ""))
-    return "\n　".join(parts) if parts else None
+    return "\n  ".join(parts) if parts else None
 
 
 # 先に出す引数（宛先・題・時刻）。ここにないものも、渡されたものは全部出す（引数名をツールごとに当てにしない）
@@ -539,7 +539,7 @@ def explain_mcp(tool: str, inp: dict) -> str:
             continue
         fields.append(f"{k}: {preview(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))}")
     name = tool.split("__")[-1]
-    return f"{name}（外に送る・人に通知が飛ぶ）" + "".join(f"\n　　{f}" for f in fields)
+    return f"{name}（外に送る・人に通知が飛ぶ）" + "".join(f"\n    {f}" for f in fields)
 
 
 # settings の ask にある送信系の MCP ツール（settings.json の PreToolUse の matcher と合わせる）
@@ -575,7 +575,7 @@ def decide(d: dict) -> tuple[str, str] | None:
         if r:
             return "deny", r
         if asks:
-            return "ask", "　".join(asks) + "\n　このコマンドの中身：" + summarize(body_free)
+            return "ask", "  ".join(asks) + "\n  このコマンドの中身：" + summarize(body_free)
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)
@@ -586,13 +586,28 @@ def decide(d: dict) -> tuple[str, str] | None:
     return None
 
 
+def fail_closed(d: dict) -> bool:
+    """settings の ask のルールを外して guard.py だけで聞いている操作か。guard.py が落ちても、これは聞く。"""
+    tool = d.get("tool_name") or ""
+    cmd = (d.get("tool_input") or {}).get("command", "") if tool == "Bash" else ""
+    return bool(SEND_TOOLS.fullmatch(tool) or (cmd and ASK_RULES.search(cmd)))
+
+
 def main():
+    d = {}
     try:
         d = json.load(sys.stdin)
         res = decide(d)
-    except Exception as e:  # フックの失敗で作業を止めない
+    except Exception as e:
         print(f"guard.py: {e}", file=sys.stderr)
-        return
+        # ほかの操作は、フックの失敗で作業を止めない。push・gh・送信は settings のルールがないので、落ちても聞く（2026-12-04）
+        try:
+            res = ("ask", f"guard.py が落ちたので、中身を説明できない（{type(e).__name__}: {e}）。コマンドを見て判断する") \
+                if isinstance(d, dict) and fail_closed(d) else None
+        except Exception:
+            res = None
+        if not res:
+            return
     if res:
         decision, reason = res
         print(json.dumps({"hookSpecificOutput": {

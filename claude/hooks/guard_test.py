@@ -339,6 +339,46 @@ class Explain(unittest.TestCase):
         self.assertIsNone(guard.decide({"tool_name": "mcp__slack-tmllab__slack_read_channel", "tool_input": {}}))
 
 
+class AskOnly(unittest.TestCase):
+    """settings の ask のルールを外し、push・gh・送信は guard.py だけで聞く（2026-12-04）"""
+
+    def run_main(self, d, broken=False):
+        import io, contextlib, json
+        saved = guard.decide
+        if broken:
+            guard.decide = lambda d: 1 / 0
+        out = io.StringIO()
+        try:
+            sys.stdin = io.StringIO(json.dumps(d))
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                guard.main()
+        finally:
+            guard.decide = saved
+            sys.stdin = sys.__stdin__
+        return json.loads(out.getvalue())["hookSpecificOutput"] if out.getvalue() else None
+
+    def test_push_asks_even_when_broken(self):
+        r = self.run_main({"tool_name": "Bash", "tool_input": {"command": "git push", "description": "x"}, "cwd": "/"}, broken=True)
+        self.assertEqual(r["permissionDecision"], "ask")
+        self.assertIn("guard.py が落ちた", r["permissionDecisionReason"])
+        r = self.run_main({"tool_name": "mcp__slack-tmllab__slack_send_message", "tool_input": {}}, broken=True)
+        self.assertEqual(r["permissionDecision"], "ask")
+
+    def test_other_passes_when_broken(self):
+        self.assertIsNone(self.run_main({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/"}, broken=True))
+
+    def test_no_fullwidth_space(self):
+        # 全角の空白は、ターミナルによって箱（⬚）に見える
+        r = guard.decide({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/x && ls", "description": "x"}, "cwd": "/"})
+        self.assertNotIn("\u3000", r[1])
+
+    def test_settings_has_no_ask_for_guarded(self):
+        import json
+        cfg = json.loads((Path(__file__).resolve().parent.parent / "settings.json").read_text())
+        for rule in cfg["permissions"]["ask"]:
+            self.assertNotRegex(rule, r"git push|git -C \* push|gh (pr|issue) |slack_send_message|slack_schedule_message|Gmail__(send_message|reply|forward)$|Calendar__")
+
+
 class Decide(unittest.TestCase):
     def test_write_secret(self):
         d = {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": f"KEY={FAKE_ANT}"}}

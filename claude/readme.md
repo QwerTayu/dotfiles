@@ -92,13 +92,14 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | main のチェックアウトで `git switch -c`・`checkout -b` | CLAUDE.md（Herdr アプリ） | 止める |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
 | `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にある、変数で読めない | settings の `Bash(rm *)` の代わり（一時の場所の片付けで聞かないように） | 消し先とその場所（git の中か外か）を出して聞く |
-| 確認の画面が出るコマンド（上の 2 つと、settings の ask の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
+| 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
 - テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
 - フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。
 - guard.py が聞くときは、理由のあとに「このコマンドの中身」として、サブコマンドを数えて日本語で並べる（例：`cd（移動） 1 つ、rm（消す） 1 つ、git commit 1 つ`）。
-- settings の ask に当たる操作にも、確認の画面に説明を出す（ask のルールはそのまま残す）。
+- 外へ出す操作（下の 3 つ）は、settings の ask のルールを外し、guard.py だけで聞いて、確認の画面に説明を出す。settings のルールが当たると、確認の画面はルールのものになり、guard.py の説明が出ないため（2026-12-04 に画面で確かめた）。
+  guard.py が例外で落ちたときも、この 3 つは「聞く」に倒す（ほかの操作は止めずに通す）。guard.py のファイルや python3 がないときは、聞かずに通るので気をつける。
   - `git push`：どのリポジトリのどのブランチを、どこへ送るか（`HEAD`・`src:dst`・`+`・`:dst` の refspec も読む）。送るコミットの数と一覧（8 件まで）、Co-Authored-By 付きの数、強制 push かどうか。削除、タグ、`--all`・`--mirror`、upstream がないときは、それぞれそう書く。リポジトリが読めないときは件数を出さない。
   - `gh pr`・`gh issue` の create・merge・comment・review・close：題、送り先、マージの仕方（`--delete-branch`・`--admin`・`--auto` も）、承認か修正の依頼か、本文の頭。本文を heredoc で渡したときは読み取らず、そう書く。
   - Slack の送信・予約送信、Gmail の送信・返信・転送、Calendar の予定の作成・変更・削除・出欠：渡された引数を全部出す（宛先・題・時刻などを先に）。引数名はツールごとに違うので、決め打ちしない。settings.json の PreToolUse の matcher と、guard.py の `SEND_TOOLS` をそろえる。
