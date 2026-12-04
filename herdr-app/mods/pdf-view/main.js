@@ -170,13 +170,14 @@ export default class PdfView extends View {
           const names = [];
           for (let i = from; i < to; i++) names.push(`${out}/p-${i + 1}.png`);
           const size = await exec("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", ...names]);
+          // sips を待つ間に別の PDF に替わったら、前の PDF の大きさを this.sizes に書かない
+          if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           for (const block of size.stdout.split(/\n(?=\/)/)) {
             const p = block.match(/^(\S.*)\n/)?.[1];
             const i = Number(p?.match(/\/p-(\d+)\.png$/)?.[1]) - 1;
             const w = Number(block.match(/pixelWidth: (\d+)/)?.[1]), h = Number(block.match(/pixelHeight: (\d+)/)?.[1]);
             if (i >= 0 && i < n && w && h) this.sizes[i] = { w: (w * 72) / dpi, h: (h * 72) / dpi };
           }
-          if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           for (let i = from; i < to; i++) this.pngs[i] = `${rel}/p-${i + 1}.png`;
           this.done += to - from;
           cx.notify();

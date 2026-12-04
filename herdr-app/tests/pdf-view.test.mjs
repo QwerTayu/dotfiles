@@ -63,3 +63,27 @@ test("ふつうの大きさのページは 200 dpi で描く", async () => {
   assert.equal(drawDpi(d.slice(1)), 200);
 });
 
+
+test("描いている途中で別の PDF に替えても、前の PDF のページの大きさが入らない", async () => {
+  const g = gated();
+  const pdfs = { "/d/A.pdf": a4(100), "/d/B.pdf": a4(3) };
+  // A の 9〜16 ページの sips と、B の mutool pages を止めておく
+  const hold = (cmd, args) => (isSips(cmd) && args.some((a) => a.endsWith("/p-9.png"))) || (cmd.endsWith("mutool") && args[0] === "pages" && args[1] === "/d/B.pdf");
+  const { v, cx } = await open("/d/A.pdf", pdfs, { g, hold });
+  v.mode = "pages";
+  const sips = g.take((cmd) => isSips(cmd));
+  assert.ok(sips, "A の 9〜16 ページの sips が来ていない");
+  v.switchTo("/d/B.pdf", cx);
+  await tick();
+  sips.resolve(sipsAnswer(pdfs, sips.args));
+  await tick();
+  assert.equal(v.file, "/d/B.pdf");
+  assert.equal(v.sizes.length, 0, `B のページの大きさがまだないのに ${v.sizes.length} ページある`);
+  v.render(cx); // Pages のとき、穴のある sizes で例外になっていた
+  v.mode = "scroll";
+  v.render(cx);
+  // B の大きさが届いたら、B の 3 ページになる
+  g.take(() => true).resolve(ok(pagesXml(pdfs["/d/B.pdf"])));
+  await tick();
+  assert.equal(v.sizes.length, 3);
+});
