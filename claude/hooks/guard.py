@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse フック：文章の決まり（CLAUDE.md・mistakes.md）のうち、コマンドの形で見分けられるものを、打つ前に止める。
 
-settings.json の PreToolUse（matcher: Bash|Write|Edit）から呼ぶ。入力は標準入力の JSON。
+settings.json の PreToolUse（Bash、Write|Edit、送信系の MCP）から呼ぶ。入力は標準入力の JSON。
 当たったら permissionDecision を deny（止める）か ask（ユーザーに聞く）にして、理由を返す。
 当たらなければ何も出さない（ふつうの権限の判断に任せる）。
 
@@ -10,19 +10,725 @@ settings.json の PreToolUse（matcher: Bash|Write|Edit）から呼ぶ。入力�
 
 from __future__ import annotations  # macOS の /usr/bin/python3（3.9）で動いても、型の注釈で落ちないように
 
+import functools
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 
-# 1 つのコマンドの始まり（行頭か、; & | ( の後）。その後の VAR=値 の並びも許す
-CMD = r"(?:^|[;&|(]\s*|\n\s*)(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+# ---------- シェルのコマンドを読む ----------
+# 引用符・heredoc・$( )・for や if・timeout などの前置き・cd を読んで、実際に動くコマンドを順に並べる。
+# 正規表現だけで見ていたときは、for の中の git push を見逃し、grep の引用符の中の git push で聞いていた（2026-12-04、PR #14 のレビュー）
 
-# ---------- heredoc ----------
+ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(\+?)=(.*)", re.S)
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+REDIRECT = re.compile(r"&>>|&>|<<<|<<-|<<|<>|<&|>>|>&|>\||<|>")
+LEAD = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "coproc", "for"}
+# 後ろに書いたコマンドを動かすもの。値は、次の語を値に取る 1 文字のオプション
+WRAPPERS = {"command": "", "builtin": "", "exec": "a", "nohup": "", "time": "of", "nice": "n", "timeout": "ks", "gtimeout": "ks",
+            "env": "uCP", "sudo": "ughpCTrtUD", "doas": "uC", "xargs": "IJLnPsERSda", "stdbuf": "ioe", "caffeinate": "tw",
+            "setsid": "", "ionice": "cnp", "arch": "", "script": "tF"}
+WRAPPER_LONG = {"--signal", "--kill-after", "--adjustment", "--user", "--group", "--unset", "--chdir", "--max-args", "--max-procs", "--replace"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+BENIGN = {"export", "set", "echo", "true", ":"}  # 失敗して、後ろの cd が飛ばされることを考えなくてよいもの
+OPENERS = {"for", "select", "case", "if", "while", "until", "{"}
 
-HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+class Unreadable(Exception):
+    """引用符が閉じていないなど、読み取れないコマンド。"""
+
+
+class Cmd:
+    """動くコマンド 1 つ。words は引用符を外し、読める変数を展開した語。読めない変数や $( ) は $ のまま残る。"""
+
+    def __init__(self, words, env, cwd, sure, loop):
+        self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
+        self.name = os.path.basename(words[0])
+        self.xargs = False  # xargs から動く：引数は標準入力から来る
+        self.there = False  # cwd が今あるか、同じコマンドの中で作る
+
+
+def arith_end(s: str, k: int) -> int | None:
+    """s[k:] が (( … )) なら、その次の位置。$( (…) ) のような入れ子なら None。"""
+    depth = 0
+    for e in range(k, len(s)):
+        depth += {"(": 1, ")": -1}.get(s[e], 0)
+        if depth == 0:
+            return e + 1 if s[e - 1] == ")" else None
+    return None
+
+
+def unwrap(words: list[str], env: dict) -> list[str]:
+    """timeout 60 git push や env A=1 git push の、前置きを外す。"""
+    while words:
+        name, i = os.path.basename(words[0]), 1
+        if (name == "mise" and words[1:2] in (["exec"], ["x"])) or (name == "uv" and words[1:2] == ["run"]):
+            i = 2
+            while name == "uv" and i < len(words) and words[i].startswith("-") and words[i] != "--":
+                i += 2 if words[i] in ("--with", "--python", "-p", "--project", "--directory", "--env-file", "--group", "--extra") else 1
+            i = words.index("--") + 1 if "--" in words else i if name == "uv" else len(words)
+            if i >= len(words):
+                return words
+            words = words[i:]
+            continue
+        if name not in WRAPPERS:
+            return words
+        while i < len(words) and words[i].startswith("-") and len(words[i]) > 1:
+            w = words[i]
+            i += 1
+            if w == "--":
+                break
+            if name == "command" and w in ("-v", "-V"):  # 場所を調べるだけ
+                return words
+            if name == "env" and w == "-S" and i < len(words):
+                words = words[:i] + words[i].split() + words[i + 1:]
+                break
+            if w in WRAPPER_LONG or (len(w) == 2 and w[1] in WRAPPERS[name]):
+                i += 1
+        if name in ("timeout", "gtimeout", "script"):
+            i += 1  # 秒数、記録するファイル
+        while name in ("env", "sudo") and i < len(words) and ASSIGN.fullmatch(words[i]):
+            m = ASSIGN.fullmatch(words[i])
+            env[m.group(1)] = m.group(3)
+            i += 1
+        if i >= len(words):
+            return words
+        words = words[i:]
+    return words
+
+
+def positional(args: list[str], values: str = "", long_values: tuple = ()) -> list[str]:
+    """オプションと、その値を除いた引数。"""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            return out + args[i:]
+        if a.startswith("-") and len(a) > 1:
+            if a in long_values or (len(a) == 2 and a[1] in values):
+                i += 1
+        else:
+            out.append(a)
+    return out
+
+
+def has_flag(args: list[str], short: str, long: str) -> bool:
+    return any(a == long or re.fullmatch(rf"-[A-Za-z]*{short}[A-Za-z]*", a) for a in args)
+
+
+class Shell:
+    """コマンドを 1 文字ずつ読む。( ) や $( ) の中は、cd と変数を引き継いだ子で読む。結果は root に集める。"""
+
+    def __init__(self, s: str, cwd: str, parent: Shell | None = None):
+        self.s, self.i, self.cwd = s, 0, cwd
+        self.env, self.sure, self.loop, self.block, self.quiet = {}, True, 0, 0, False
+        self.nest = 0
+        if parent is None:
+            self.root = self
+            self.cmds: list[Cmd] = []
+            self.chains = 0
+            self.created: set[str] = set()   # このコマンドの中で作るフォルダ
+            self.removed: list[str] = []     # 消すフォルダ
+            self.remotes: list[tuple] = []   # このコマンドの中で足すリモート (フォルダ, 名前, URL)
+            self.tainted = False             # git の送り先を変えうる設定を書いている
+            self.funcs: dict[str, str] = {}  # 関数の中身。呼んだときに、引数を当てはめて読む
+            self.called: set[str] = set()
+            self.mute = 0                    # 関数の定義を読んでいる間は、動くコマンドに数えない
+            self.opaque = False              # 中身を読めないコマンドがある（$f や、パイプで渡した bash など）
+        else:
+            self.root, self.env, self.nest = parent.root, dict(parent.env), parent.nest + 1
+            self.sure, self.loop, self.quiet = parent.is_sure(), parent.loop, False
+            if self.nest > 20:
+                raise Unreadable("入れ子が深すぎる")
+        self.params = parent.params if parent else None        # $1 や $@ の中身
+        self.arrays: dict[str, list] = dict(parent.arrays) if parent else {}
+        self.calls: tuple = parent.calls if parent else ()     # いま中にいる関数
+        self.fdef, self.fstack, self.start = None, [], 0
+        self.items: list[str] = []                             # quiet のときに読んだ語（配列の中身）
+        self.sure_chain, self.case, self.pat = None, 0, False  # pat：case の a) を待っている
+        self.words: list[tuple] = []         # (語, 最初に引用符があった位置)
+        self.buf, self.q, self.redir = None, None, None
+        self.holder: dict = {}
+        self.pending: list[tuple] = []       # 本文をまだ読んでいない heredoc
+        self.link = ""
+        self.new_chain()
+
+    # --- 語 ---
+
+    def put(self, text: str, quoted: bool = False):
+        if self.buf is None:
+            self.buf, self.q = [], None
+            self.start = self.start if self.words else self.i
+        if quoted and self.q is None:
+            self.q = len("".join(self.buf))
+        self.buf.append(text)
+
+    def end_word(self):
+        if self.buf is None:
+            return
+        text, q, self.buf = "".join(self.buf), self.q, None
+        if self.redir:
+            if self.redir in ("<<", "<<-"):
+                self.pending.append((text, self.redir == "<<-", q is not None, self.holder))
+            elif self.redir == "<<<":
+                self.holder["here"] = text
+            self.redir = None
+        else:
+            self.words.append((text, q))
+
+    def child(self, i: int, closer: str, quiet: bool = False) -> int:
+        c = Shell(self.s, self.cwd, self)
+        c.i, c.quiet = i, quiet
+        c.run(closer)
+        self.pending += c.pending
+        self.items = c.items
+        return c.i
+
+    def scan(self, i: int, end: int):
+        """${ } や (( )) の中の、$( ) と ` だけを読む。"""
+        while i < end:
+            if self.s.startswith("$(", i) and not self.s.startswith("$((", i):
+                i = self.child(i + 2, ")")
+            elif self.s[i] == "`":
+                c = Shell(self.s, self.cwd, self)
+                c.i = i
+                c.backtick()
+                i = c.i
+            else:
+                i += 2 if self.s[i] == "\\" else 1
+
+    def brace_end(self, i: int) -> int:
+        """s[i:] が ${ … } のときの、次の位置。"""
+        s, k = self.s, i + 2
+        while k < len(s):
+            if s[k] == "}":
+                return k + 1
+            if s.startswith("${", k):
+                k = self.brace_end(k)
+            elif s.startswith("$(", k) and not s.startswith("$((", k):
+                k = self.child(k + 2, ")")
+            else:
+                k += 2 if s[k] == "\\" else 1
+        raise Unreadable("${ が閉じていない")
+
+    def spread(self, vals: list[str], in_quote: bool):
+        """"$@" や "${a[@]}" のように、1 つずつ別の語になるもの。"""
+        for k, v in enumerate(vals):
+            if k:
+                self.end_word()
+            self.put(v, in_quote)
+
+    def nested(self, text: str, params: list[str] | None = None) -> Shell:
+        """bash -c や eval に渡した文字列、heredoc で bash に渡した本文を読む。"""
+        if "__HEREDOC__" in text or text.startswith("$"):
+            self.root.opaque = self.root.opaque or not self.root.mute
+        c = Shell(text, self.cwd, self)
+        c.params = params if params is not None else c.params
+        c.run()
+        return c
+
+    def adopt(self, c: Shell):
+        """eval のように、今のシェルで動いた子の cd と変数を引き継ぐ。"""
+        if c.cwd != self.cwd:
+            self.sure, self.sure_chain = False, None
+        self.cwd, self.env = c.cwd, c.env
+
+    def state(self) -> tuple:
+        return self.cwd, dict(self.env), self.sure, self.sure_chain
+
+    def restore(self, st: tuple):
+        self.cwd, self.env, self.sure, self.sure_chain = st[0], dict(st[1]), st[2], st[3]
+
+    def backtick(self):
+        m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(self.s, self.i)
+        if not m:
+            raise Unreadable("` が閉じていない")
+        inner = re.sub(r"\\([`\\$])", r"\1", m.group(1))
+        self.nested(inner)
+        self.put(f"$({inner})", True)
+        self.i = m.end()
+
+    def dollar(self, in_quote: bool):
+        s, i = self.s, self.i
+        arg = re.compile(r"\$(?:([@*1-9])|\{([@*]|[1-9][0-9]*)\})").match(s, i)
+        array = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\[([@*])\]\}").match(s, i)
+        if (arg and self.params is not None) or (array and array.group(1) in self.arrays):
+            m = arg or array
+            self.i = m.end()
+            key = (arg.group(1) or arg.group(2)) if arg else array.group(2)
+            vals = self.params if arg else self.arrays[array.group(1)]
+            if key.isdigit():
+                vals = vals[int(key) - 1:int(key)]
+            if key == "*" and in_quote:
+                vals = [" ".join(vals)]
+            self.spread(vals if in_quote else [p for v in vals for p in v.split()], in_quote)
+        elif s.startswith("$((", i) and arith_end(s, i + 1):
+            self.i = arith_end(s, i + 1)
+            self.scan(i + 3, self.i)
+            self.put("$((…))", True)
+        elif s.startswith("$(", i):
+            self.i = self.child(i + 2, ")")
+            raw = s[i:self.i]
+            self.put("__HEREDOC__" if re.match(r"\$\(\s*cat\s+<<(?!<)", raw) else raw, True)
+        elif s.startswith("${", i) or NAME.match(s, i + 1):
+            if s[i + 1] == "{":
+                self.i = self.brace_end(i)
+                name = s[i + 2:self.i - 1]
+            else:
+                m = NAME.match(s, i + 1)
+                name, self.i = m.group(0), m.end()
+            if name in ("PWD", "OLDPWD"):  # 環境変数の PWD は guard.py を起動した場所なので、読んできた cwd を使う
+                val = self.cwd if name == "PWD" and self.is_sure() else None
+            else:
+                val = self.env.get(name, os.environ.get(name)) if NAME.fullmatch(name) else None
+            if val is None:
+                self.put(s[i:self.i], in_quote)
+            elif in_quote or not re.search(r"\s", val):
+                self.put(val, in_quote)
+            else:  # 引用符のない変数は、空白で別の語に分かれる（G="git -C x"; $G push）
+                for k, piece in enumerate(val.split()):
+                    if k:
+                        self.end_word()
+                    self.put(piece)
+        elif s.startswith("$'", i) and not in_quote:
+            m = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S).match(s, i)
+            if not m:
+                raise Unreadable("$' が閉じていない")
+            self.put(m.group(1).replace("\\n", "\n").replace("\\'", "'"), True)
+            self.i = m.end()
+        else:
+            self.put("$", in_quote)
+            self.i += 1
+
+    def quoted_text(self, end: str | None):
+        """二重引用符の中（end が None なら、区切りに引用符のない heredoc の本文）。中の $( ) は動く。"""
+        s = self.s
+        self.put("", True)
+        while self.i < len(s):
+            c = s[self.i]
+            if c == end:
+                self.i += 1
+                return
+            if c == "\\" and s[self.i + 1:self.i + 2] in ("$", "`", '"', "\\", "\n"):
+                self.put(s[self.i + 1].replace("\n", ""), True)
+                self.i += 2
+            elif c == "$":
+                self.dollar(True)
+            elif c == "`":
+                self.backtick()
+            else:
+                self.put(c, True)
+                self.i += 1
+        if end:
+            raise Unreadable("引用符が閉じていない")
+
+    def read_heredocs(self):
+        pending, self.pending = self.pending, []
+        for delim, dash, quoted, holder in pending:
+            body, k, closed = [], self.i, False
+            while k < len(self.s) and not closed:
+                e = self.s.find("\n", k)
+                line, k = (self.s[k:], len(self.s)) if e < 0 else (self.s[k:e], e + 1)
+                closed = (line.lstrip("\t") if dash else line) == delim
+                if not closed:
+                    body.append(line)
+            if not closed:
+                continue  # 閉じる行がない：残りも動くかもしれないので、コマンドとして読む
+            self.i = k
+            if holder.get("shell"):
+                self.nested("\n".join(body))
+            elif not quoted:
+                Shell("\n".join(body), self.cwd, self).quoted_text(None)
+
+    def paren(self):
+        s, i = self.s, self.i
+        lead = self.buf is None and all(q is None and w in LEAD for w, q in self.words)
+        if self.buf is not None and "".join(self.buf).endswith("="):  # 配列 a=(x y)
+            m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=", "".join(self.buf))
+            self.i = self.child(i + 1, ")", quiet=True)
+            if m:
+                self.arrays[m.group(1)] = (self.arrays.get(m.group(1), []) if m.group(2) else []) + self.items
+            self.put("$(配列)", True)
+        elif lead and s.startswith("((", i) and arith_end(s, i):
+            self.i = arith_end(s, i)
+            self.scan(i + 2, self.i)
+        elif lead:
+            self.i, self.fdef = self.child(i + 1, ")"), None
+        elif re.compile(r"\(\s*\)").match(s, i):  # 関数 f() { … }
+            name = "".join(self.buf) if self.buf is not None else self.words[-1][0]
+            self.i = re.compile(r"\(\s*\)").match(s, i).end()
+            self.buf, self.words, self.fdef = None, [], (name, s.find("{", self.i))
+        else:  # [[ x =~ (a|b) ]] など：コマンドではない
+            self.i = self.child(i + 1, ")", quiet=True)
+            self.put("(…)", True)
+
+    def run(self, closer: str | None = None):
+        s = self.s
+        while self.i < len(s):
+            c, nxt = s[self.i], s[self.i + 1:self.i + 2]
+            if c == "\\":
+                if nxt != "\n":  # \ と改行は、行の折り返し
+                    self.put(nxt, True)
+                self.i += 2
+            elif c == "'":
+                j = s.find("'", self.i + 1)
+                if j < 0:
+                    raise Unreadable("引用符が閉じていない")
+                self.put(s[self.i + 1:j], True)
+                self.i = j + 1
+            elif c == '"':
+                self.i += 1
+                self.quoted_text('"')
+            elif c == "$":
+                self.dollar(False)
+            elif c == "`":
+                self.backtick()
+            elif c in " \t\r":
+                self.end_word()
+                self.i += 1
+            elif c == "\n":
+                self.end_cmd("\n")
+                self.i += 1
+                self.read_heredocs()
+            elif c == "#" and self.buf is None:
+                j = s.find("\n", self.i)
+                self.i = len(s) if j < 0 else j
+            elif c in "<>" and nxt == "(":  # <(コマンド)
+                self.i = self.child(self.i + 2, ")")
+                self.put("$(…)", True)
+            elif c in "<>" or (c == "&" and nxt == ">"):
+                op = REDIRECT.match(s, self.i).group(0)
+                if self.buf is not None and self.q is None and "".join(self.buf).isdigit():
+                    self.buf = None  # 2>&1 の 2
+                self.end_word()
+                self.redir = op
+                self.i += len(op)
+            elif c in ";&|":
+                op = re.compile(r";;&|;;|;&|&&|\|\||\|&|.").match(s, self.i).group(0)
+                self.end_cmd(op)
+                self.i += len(op)
+                self.pat = self.pat or (self.case > 0 and op in (";;", ";&", ";;&"))
+            elif c == "(" and self.opens_case() and self.words[-1] == ("in", None):  # case $x in (a)
+                self.end_cmd(";")
+                self.i += 1
+            elif c == "(" and self.pat and not self.words:
+                self.i += 1
+            elif c == "(":
+                self.paren()
+            elif c == ")":
+                self.end_word()
+                self.i += 1
+                if self.opens_case():  # 1 行の case $x in a)
+                    self.end_cmd(";")
+                    self.pat = False
+                elif self.pat and self.words[:1] != [("esac", None)]:  # case の a) の部分
+                    self.words, self.pat = [], False
+                else:
+                    self.end_cmd(";")
+                    if closer == ")":
+                        return
+            elif c == "~" and (self.buf is None or "".join(self.buf).endswith("=")) and (not nxt or nxt in "/ \t\n;&|)"):
+                self.put(os.path.expanduser("~"))
+                self.i += 1
+            else:
+                self.put(c)
+                self.i += 1
+        self.end_cmd("\n")
+        if closer:
+            raise Unreadable("( が閉じていない")
+
+    def opens_case(self) -> bool:
+        rest = [x for x in self.words if not (x[1] is None and x[0] in LEAD)]
+        return rest[:1] == [("case", None)] and self.words.index(rest[0]) == len(self.words) - len(rest)
+
+    # --- コマンド ---
+
+    def new_chain(self):
+        self.root.chains += 1
+        self.chain, self.shaky = self.root.chains, False
+        self.chain_start = self.state()
+
+    def is_sure(self) -> bool:
+        """cwd が確かか。前の cd が失敗・省略されて、元のフォルダで動くことがありうるなら False。"""
+        return self.sure or (self.link == "&&" and self.sure_chain == self.chain)
+
+    def end_cmd(self, op: str):
+        self.end_word()
+        self.redir = None
+        words, holder, self.words, self.holder = self.words, self.holder, [], {}
+        if self.pat and words[:1] != [("esac", None)]:
+            words = []  # case の a|b) の a
+        before = self.state()
+        if self.quiet:
+            self.items = self.items + [w for w, _ in words]
+        if words and not self.quiet:
+            self.simple(words, holder)
+        elif not words and op == "\n" and self.link:
+            return  # && の後ろの改行は、続きの行
+        opener = bool(words) and words[0][1] is None and words[0][0] in OPENERS
+        if (op in ("|", "|&") or self.link in ("|", "|&")) and not opener:
+            self.restore(before)  # パイプの中の cd と代入は子シェルで動き、後ろに残らない
+        elif op == "&":
+            self.restore(self.chain_start)
+        self.link = op if op in ("&&", "||", "|", "|&") else ""
+        if op == "||":
+            self.sure_chain = None
+        if not self.link:
+            self.new_chain()
+
+    def simple(self, words: list[tuple], holder: dict):
+        while words and words[0][1] is None:
+            w = words[0][0]
+            if w in ("for", "select"):
+                if len(words) > 1:
+                    self.env[words[1][0]] = "$" + words[1][0]  # 回ごとに変わる
+                self.block += 1
+                return
+            if w == "case":
+                self.case += 1
+                self.block += 1
+                self.pat = True
+                return
+            if w == "{" and self.fdef:
+                self.fstack.append((*self.fdef, self.block))
+                self.root.mute += 1
+                self.fdef = None
+            if w in ("if", "while", "until", "{"):
+                self.block += 1
+            elif w in ("fi", "}", "esac", "done"):
+                self.block -= 1
+                self.case -= w == "esac"
+                self.pat = self.pat and w != "esac"
+                if w == "}" and self.fstack and self.fstack[-1][2] == self.block:
+                    name, start, _ = self.fstack.pop()
+                    self.root.mute -= 1
+                    self.root.funcs[name] = self.s[start + 1:self.s.rindex("}", 0, self.i)]
+                self.loop -= w == "done"
+            elif w == "do":
+                self.loop += 1
+            elif w == "function":
+                self.fdef = (words[1][0] if len(words) > 1 else "", self.s.find("{", self.start))
+                words = words[1:]
+            elif w == "coproc" and words[2:3] == [("{", None)]:
+                words = words[1:]
+            elif w not in ("then", "else", "elif", "!", "coproc"):
+                break
+            words = words[1:]
+        if self.root.mute or not words:
+            return
+        self.fdef = None
+        env = dict(self.env)
+        names = []
+        while words:
+            m = ASSIGN.fullmatch(words[0][0])
+            if not m or (words[0][1] is not None and words[0][1] <= len(m.group(1))):
+                break
+            names.append(m.group(1))
+            env[m.group(1)] = "$" + m.group(1) if m.group(2) else m.group(3)
+            words = words[1:]
+        if not words:
+            for name in names:
+                self.assign(name, env[name])
+            return
+        raw = [w for w, _ in words]
+        texts = unwrap(list(raw), env)
+        c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
+        c.there = self.exists(self.cwd)
+        c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
+        if texts[0] in self.root.funcs and texts[0] not in self.calls:
+            self.root.called.add(texts[0])
+            f = Shell(self.root.funcs[texts[0]], self.cwd, self)
+            f.params, f.calls, f.env = texts[1:], self.calls + (texts[0],), dict(env)
+            f.run()
+            self.adopt(f)
+            self.shaky = True
+            return
+        self.root.cmds.append(c)
+        self.effects(c, holder)
+        ok = {"cd": self.sure, "mkdir": has_flag(texts[1:], "p", "--parents"), "rm": has_flag(texts[1:], "f", "--force")}
+        self.shaky = self.shaky or not ok.get(c.name, c.name in BENIGN)
+
+    def assign(self, name: str, val: str):
+        """if の中や && の後ろの代入は、飛ばされることがある。前と値が変わるなら、読めない変数として扱う。"""
+        old = self.env.get(name, os.environ.get(name))
+        maybe = self.block > 0 or self.link in ("&&", "||")
+        self.env[name] = "$" + name if maybe and old not in (None, val) else val
+
+    def exists(self, p: str) -> bool:
+        r = self.root
+        if p in r.created:
+            return True
+        return not any(p == x or p.startswith(x + "/") for x in r.removed) and os.path.isdir(p)
+
+    def effects(self, c: Cmd, holder: dict):
+        """後ろのコマンドに効くこと（cd・変数・フォルダとリモートを作る）と、文字列で渡したコマンド。"""
+        r, args = self.root, c.words[1:]
+        at = lambda p: os.path.normpath(os.path.join(c.cwd, p))  # noqa: E731
+        if c.name.startswith("$") or (c.name == "git" and git_parts(c)[1].startswith("$")) or (
+                c.name == "gh" and any(p.startswith("$") for p in gh_parts(c)[0])):
+            r.opaque = True
+        if c.name in SHELLS:
+            i, code, stdin = 0, False, False
+            while i < len(args) and args[i][:1] in ("-", "+"):
+                short = args[i] if not args[i].startswith("--") else ""
+                code, stdin = code or "c" in short, stdin or "s" in short
+                i += 2 if short[-1:] in ("o", "O") else 1  # -euo pipefail の pipefail
+            if code:
+                if i < len(args):
+                    self.nested(args[i], args[i + 2:])
+                return
+            # スクリプトのファイルがなければ、標準入力（heredoc・<<<・パイプ）を動かす
+            holder["shell"] = stdin or i >= len(args)
+            if holder["shell"] and "here" in holder:
+                self.nested(holder["here"])
+            elif holder["shell"] and self.link in ("|", "|&"):
+                r.opaque = True
+        elif c.name == "find":
+            k = next((n for n, a in enumerate(args) if a[:1] in ("-", "(", "!") and a not in ("-H", "-L", "-P")), len(args))
+            dirs = [a for a in args[:k] if not a.startswith("-")] or ["."]
+            while k < len(args):
+                if args[k] not in ("-exec", "-execdir", "-ok", "-okdir"):
+                    k += 1
+                    continue
+                end = next((n for n in range(k + 1, len(args)) if args[n] == ";" or (args[n] == "+" and args[n - 1] == "{}")), len(args))
+                for d in dirs:  # {} は、探すフォルダの中のどれか
+                    inner = [(a.replace("{}", os.path.join(d, "…")), 0) for a in args[k + 1:end]]
+                    if inner:
+                        self.simple(inner, {})
+                k = end + 1
+        elif c.name == "trap":
+            if args and args[0] not in ("", "-", "-p", "-l"):
+                self.nested(args[0])
+        elif c.name == "shift":
+            n = int(args[0]) if args and args[0].isdigit() else 1
+            self.params = self.params[n:] if self.params is not None else None
+        elif c.name == "eval":
+            self.adopt(self.nested(" ".join(args)))
+        elif c.name in ("source", "."):
+            self.sure, self.sure_chain = False, None  # 中で cd するかもしれない
+            r.opaque = r.opaque or any(a.startswith("$") for a in args[:1])
+        elif c.name in ("export", "declare", "local", "readonly", "typeset"):
+            for a in args:
+                m = ASSIGN.fullmatch(a)
+                if m:
+                    self.assign(m.group(1), m.group(3))
+        elif c.name == "unset":
+            for a in positional(args):
+                self.env[a] = "$" + a
+        elif c.name == "read":
+            for a in positional(args, "adnNptu"):
+                self.env[a] = "$" + a
+        elif c.name in ("cd", "pushd"):
+            target = next((a for a in args if a == "-" or not a.startswith("-")), os.path.expanduser("~"))
+            target = "$OLDPWD" if target == "-" else target
+            based = os.path.isabs(target) or c.sure
+            skippable = self.link in ("||", "|", "|&") or (self.link == "&&" and self.shaky) or self.block > 0
+            self.cwd = at(target)
+            self.sure = based and not skippable and "$" not in self.cwd and self.exists(self.cwd)
+            self.sure_chain = self.chain if based else None
+        elif c.name == "popd":
+            self.cwd, self.sure, self.sure_chain = "$OLDPWD", False, None
+        elif c.name == "mkdir":
+            for p in map(at, positional(args, "m")):
+                while p not in r.created and p != "/":
+                    r.created.add(p)
+                    p = os.path.dirname(p)
+                    if self.exists(p):
+                        break
+        elif c.name == "rm":
+            for p in map(at, positional(args)):
+                r.removed.append(p)
+                r.created = {x for x in r.created if x != p and not x.startswith(p + "/")}
+        elif c.name == "git":
+            self.git_effects(c)
+
+    def git_effects(self, c: Cmd):
+        r = self.root
+        path, sub, args, opts = git_parts(c)
+        at = lambda p: os.path.normpath(os.path.join(path, p))  # noqa: E731
+        if sub == "init":
+            pos = positional(args, "b", ("--initial-branch", "--template", "--separate-git-dir", "--object-format"))
+            r.created.add(at(pos[0]) if pos else path)
+        elif sub == "clone":
+            pos = positional(args, "bocuj", ("--branch", "--origin", "--depth", "--config", "--reference", "--template", "--jobs", "--filter"))
+            if pos:
+                d = at(pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/"))))
+                r.created.add(d)
+                r.remotes.append((d, "origin", at(pos[0]) if is_local(pos[0]) else pos[0]))
+            r.tainted = r.tainted or "-o" in args or "--origin" in args or "-c" in args or "--config" in args
+        elif sub == "remote" and args:
+            pos = positional(args[1:], "tm")
+            if args[0] in ("add", "set-url") and len(pos) >= 2:
+                r.remotes.append((path, pos[0], pos[1]))
+            elif args[0] in ("add", "set-url", "rename"):
+                r.tainted = True
+        elif sub == "config" and re.search(r"url|remote|push|include", " ".join(args), re.I):
+            r.tainted = True
+
+
+@functools.lru_cache(maxsize=16)
+def parse(cmd: str, cwd: str) -> Shell | None:
+    """読み取れなければ None。"""
+    try:
+        sh = Shell(cmd, cwd or "/")
+        sh.run()
+        if sh.mute:
+            raise Unreadable("関数の { が閉じていない")
+        for name, body in list(sh.funcs.items()):
+            if name not in sh.called:  # 呼んだ所が読めない関数は、動くものとして読む
+                f = Shell(body, cwd or "/", sh)
+                f.calls = (name,)
+                f.run()
+        return sh
+    except Unreadable:
+        return None
+
+
+def commands(cmd: str, cwd: str, *names: str) -> list[Cmd]:
+    sh = parse(cmd, cwd)
+    return [c for c in (sh.cmds if sh else []) if not names or c.name in names]
+
+
+def git_parts(c: Cmd) -> tuple[str, str, list[str], list[str]]:
+    """git のコマンドの (フォルダ, サブコマンド, 引数, git 自体のオプション)。"""
+    path, opts, w, i = c.cwd, [], c.words, 1
+    while i < len(w) and w[i].startswith("-"):
+        opts.append(w[i])
+        if w[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"):
+            i += 1
+            val = w[i] if i < len(w) else ""
+            if w[i - 1] == "-C":
+                path = os.path.normpath(os.path.join(path, val))
+            opts.append(val)
+        i += 1
+    return path, w[i] if i < len(w) else "", w[i + 1:], opts
+
+
+def git_sure(c: Cmd) -> bool:
+    """git が動くフォルダが確かか。cd が確かでも、-C で絶対パスを渡しても確か。"""
+    opts = git_parts(c)[3]
+    return c.sure or ("-C" in opts and os.path.isabs(opts[opts.index("-C") + 1]))
+
+
+# 一時の場所：消しても、送っても、外には出ない。最後はレビュー役の worktree
+TEMP = [r"^(?:/private)?/tmp(?:/|$)", r"^(?:/private)?/var/folders/", r"/scratchpad(?:/|$)",
+        r"/\.claude/worktrees/agent-[^/]+(?:/|$)"]
+
+
+def in_temp(path: str) -> bool:
+    return "$" not in path and any(re.search(t, path) for t in TEMP)
+
+
+def is_local(url: str) -> bool:
+    """手元のパスか（https://・ssh://・git@host: ではないか）。"""
+    return "$" not in url and (url.startswith("file://") or not ("://" in url or re.match(r"[^/]*:", url)))
+
+
+# ---------- heredoc の区切りの重なり ----------
+
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
 def heredocs(cmd: str):
@@ -43,24 +749,6 @@ def heredocs(cmd: str):
                 body.append(lines[i - 1])
             out.append((delim, body, i))
     return out, lines
-
-
-def strip_heredocs(cmd: str) -> str:
-    """heredoc の本文を除いたコマンド。本文の中の「hc ls」などを、コマンドとみなさないために使う。"""
-    lines = cmd.split("\n")
-    keep = []
-    i = 0
-    while i < len(lines):
-        keep.append(lines[i])
-        opens = [(m.group(1), m.group(3)) for m in HEREDOC.finditer(lines[i])]
-        i += 1
-        for dash, delim in opens:
-            while i < len(lines):
-                line = lines[i].lstrip("\t") if dash else lines[i]
-                i += 1
-                if line == delim:
-                    break
-    return "\n".join(keep)
 
 
 # mistakes.md「編集のスクリプトを heredoc で渡さない」（2026-10-17 に ~/.gitconfig.local を上書きした）
@@ -135,35 +823,27 @@ def core_running() -> bool:
 
 
 def check_herdr(cmd: str, running=core_running) -> str | None:
-    if re.search(CMD + r"(?:\S*/)?herdr-core\s+hold\b", cmd):
-        return ("claude の中から herdr-core を起動しない。claude の環境変数を引き継ぎ、"
-                "アプリで開く claude の会話が保存されなくなる。ユーザーに Herdr アプリを開いてもらう（CLAUDE.md）。")
-    if re.search(CMD + r"(?:\S*/)?hc\s", cmd) and not running():
-        return ("herdr-core が動いていない。hc は core がないと自分で起動してしまう。"
-                "自分では起動せず、ユーザーに Herdr アプリを開いてもらう（CLAUDE.md）。")
+    for c in commands(cmd, "/", "herdr-core", "hc"):
+        if c.name == "herdr-core" and c.words[1:2] == ["hold"]:
+            return ("claude の中から herdr-core を起動しない。claude の環境変数を引き継ぎ、"
+                    "アプリで開く claude の会話が保存されなくなる。ユーザーに Herdr アプリを開いてもらう（CLAUDE.md）。")
+        if c.name == "hc" and len(c.words) > 1 and not running():
+            return ("herdr-core が動いていない。hc は core がないと自分で起動してしまう。"
+                    "自分では起動せず、ユーザーに Herdr アプリを開いてもらう（CLAUDE.md）。")
     return None
-
-
-def last_cd(cmd: str, pos: int, cwd: str) -> str:
-    """pos より前にある最後の cd の行き先。なければ cwd。"""
-    cds = re.findall(r"\bcd\s+(\S+)", cmd[:pos])
-    return cds[-1] if cds else cwd
 
 
 # ---------- gws を打つ場所 ----------
 # CLAUDE.md「gws」：/tmp や scratchpad で打つと既定のアカウントになる
 
-TMP = r"^(?:/private)?/tmp(?:/|$)|/scratchpad(?:/|$)"
+GWS_TMP = r"^(?:/private)?/tmp(?:/|$)|/scratchpad(?:/|$)"
 
 
 def check_gws(cmd: str, cwd: str) -> str | None:
-    for m in re.finditer(CMD + r"(?:\S*/)?gws\s", cmd):
+    for c in commands(cmd, cwd, "gws"):
         # 設定ディレクトリを渡していれば、場所に関係なくそのアカウントで動く（gws/readme.md）
-        if "GOOGLE_WORKSPACE_CLI_CONFIG_DIR=" in cmd[: m.end()]:
-            continue
-        where = last_cd(cmd, m.start() + 1, cwd)
-        if re.search(TMP, where or ""):
-            return (f"gws を {where} で打とうとしている。gws はカレントディレクトリの mise.local.toml でアカウントを決めるので、"
+        if len(c.words) > 1 and "GOOGLE_WORKSPACE_CLI_CONFIG_DIR" not in c.env and re.search(GWS_TMP, c.cwd):
+            return (f"gws を {c.cwd} で打とうとしている。gws はカレントディレクトリの mise.local.toml でアカウントを決めるので、"
                     "ここでは既定のアカウントになる。リポジトリの中で打ち、保存先は --output で scratchpad を渡す（CLAUDE.md）。")
     return None
 
@@ -181,12 +861,13 @@ def is_main_checkout(path: str) -> bool:
 
 
 def check_branch(cmd: str, cwd: str, main_checkout=is_main_checkout) -> str | None:
-    pat = CMD + r"git\s+(?:-C\s+(\S+)\s+)?(?:switch\s+(?:-c|-C|--create)|checkout\s+-[bB])\s"
-    for m in re.finditer(pat, cmd):
-        path = os.path.expanduser(m.group(1) or last_cd(cmd, m.start() + 1, cwd) or ".")
-        if not os.path.isabs(path):
-            path = os.path.join(cwd or ".", path)
-        if main_checkout(path):
+    for c in commands(cmd, cwd, "git"):
+        path, sub, args, _ = git_parts(c)
+        new = {"switch": ("-c", "-C", "--create", "--force-create"), "checkout": ("-b", "-B")}.get(sub, ())
+        # 一時の場所に作った試しのリポジトリでは、ふつうに切ってよい（2026-12-04）。
+        # 行き先があれば、手前の clone などが失敗することまでは考えない（聞くのではなく止めるので、誤って止めるほうが困る）
+        sure = git_sure(c) or c.there
+        if any(a in new for a in args) and not (in_temp(path) and sure) and main_checkout(path if sure else cwd):
             return ("main のチェックアウトでブランチを切らない。"
                     "git worktree add ~/.herdr/worktrees/<repo>/<branch> -b <branch> origin/main で worktree を切り、"
                     "herdr-app do space.new で space にする（CLAUDE.md）。")
@@ -219,11 +900,11 @@ def brew_name(name: str) -> str:
 
 def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
     hits = []
-    for m in re.finditer(CMD + r"brew\s+(?:install|reinstall)\s+([^;&|\n]+)", cmd):
-        args = m.group(1).split()
-        if "--cask" in args:
+    for c in commands(cmd, "/", "brew"):
+        args = c.words[2:]
+        if c.words[1:2] not in (["install"], ["reinstall"]) or "--cask" in args:
             continue
-        for n in (a for a in args if not a.startswith("-")):
+        for n in positional(args):
             for d in [resolve(n), *deps(n)]:
                 for pat, owner, hint in MANAGED:
                     if re.fullmatch(pat, d):
@@ -234,35 +915,8 @@ def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
     return None
 
 
-# ---------- コマンドを分ける ----------
-
-SEP = re.compile(r"&&|\|\||[;|&\n]")
-ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(\S*)")
-
-
-def subcommands(cmd: str) -> list[list[str]]:
-    """複合コマンドを、サブコマンドごとの語の並びに分ける（引用符の中の区切りまでは見ない、おおまかなもの）。"""
-    out = []
-    for part in SEP.split(cmd):
-        words = part.strip().lstrip("(").split()
-        if words:
-            out.append(words)
-    return out
-
-
-def expand(s: str, env: dict) -> str:
-    s = s.strip("'\"")
-    s = re.sub(r"^~(?=/|$)", os.path.expanduser("~"), s)
-    return re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?",
-                  lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), s)
-
-
 # ---------- rm の消し先 ----------
 # settings の Bash(rm *) の代わり：消し先が一時の場所なら聞かず、それ以外なら消し先を並べて聞く（2026-12-04）
-
-SAFE_RM = [r"^(?:/private)?/tmp(?:/|$)", r"^(?:/private)?/var/folders/", r"/scratchpad(?:/|$)",
-           r"/\.claude/worktrees/agent-[^/]+(?:/|$)"]
-
 
 def in_git(path: str) -> bool:
     p = path
@@ -274,29 +928,18 @@ def in_git(path: str) -> bool:
 
 def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
     """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものは入れない。"""
-    env, cur, out = {}, cwd or "/", []
-    for words in subcommands(cmd):
-        while words and ASSIGN.fullmatch(words[0]):
-            k, v = ASSIGN.fullmatch(words[0]).groups()
-            env[k] = expand(v, env)
-            words = words[1:]
-        if not words:
-            continue
-        if words[0] == "cd" and len(words) > 1:
-            cur = os.path.normpath(os.path.join(cur, expand(words[1], env)))
-        if os.path.basename(words[0]) != "rm":
-            continue
-        for a in words[1:]:
-            if a.startswith("-"):
-                continue
-            p = expand(a, env)
+    out = []
+    for c in commands(cmd, cwd, "rm"):
+        if c.xargs:
+            out.append(("xargs で渡すもの", "標準入力から来るので読めない"))
+        for a in [a for a in positional(c.words[1:]) if not (c.xargs and "{}" in a)]:
+            p = os.path.normpath(os.path.join(c.cwd, a))
             if "$" in p:
                 out.append((a, "変数の中身が読めない"))
-                continue
-            p = os.path.normpath(os.path.join(cur, p))
-            if any(re.search(s, p) for s in SAFE_RM):
-                continue
-            out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
+            elif in_temp(p) and not c.sure and not os.path.isabs(a) and not in_temp(os.path.join(cwd, a)):
+                out.append((p, f"cd が失敗・省略されると、{os.path.normpath(os.path.join(cwd, a))} を消す"))
+            elif not in_temp(p):
+                out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
     return out
 
 
@@ -314,52 +957,37 @@ LABELS = {"rm": "消す", "mkdir": "フォルダを作る", "cd": "移動", "cp"
           "ls": "一覧", "grep": "探す", "sed": "置き換える・読む", "head": "読む", "tail": "読む"}
 
 
-KEYWORDS = {"for", "do", "done", "if", "then", "else", "elif", "fi", "while", "until", "case", "esac", "in", "true", "false"}
-
-
-def summarize(cmd: str) -> str:
-    """サブコマンドを数えて、日本語で並べる（例：git commit 1 つ、rm（消す）1 つ）。"""
+def summarize(cmd: str, cwd: str = "/") -> str:
+    """動くコマンドを数えて、日本語で並べる（例：git commit 1 つ、rm（消す）1 つ）。"""
+    if parse(cmd, cwd) is None:
+        return "読み取れない"
     counts = {}
-    other = 0
-    for words in subcommands(cmd):
-        while words and ASSIGN.fullmatch(words[0]):
-            words = words[1:]
-        if not words:
-            continue
-        head = os.path.basename(words[0])
-        # 引用符の中で分かれた切れ端や、シェルの予約語は、コマンド名として数えない
-        if not re.fullmatch(r"[a-z][a-z0-9._+-]*", head) or head in KEYWORDS:
-            other += 1
-            continue
-        if head in ("git", "brew", "gh", "npm", "uv", "mise") and len(words) > 1:
-            subs = [w for w in words[1:] if re.fullmatch(r"[a-z][a-z-]*", w)]
-            name = " ".join([head, *subs[: 2 if head == "gh" else 1]])
+    for c in commands(cmd, cwd):
+        if c.name == "git":
+            name = f"git {git_parts(c)[1]}".strip()
+        elif c.name == "gh":
+            name = " ".join(["gh", *gh_parts(c)[0]])
+        elif c.name in ("brew", "npm", "uv", "mise"):
+            name = " ".join([c.name, *[w for w in c.words[1:] if re.fullmatch(r"[a-z][a-z-]*", w)][:1]])
         else:
-            name = head + (f"（{LABELS[head]}）" if head in LABELS else "")
+            name = c.name + (f"（{LABELS[c.name]}）" if c.name in LABELS else "")
         counts[name] = counts.get(name, 0) + 1
-    text = "、".join(f"{k} {v} つ" for k, v in counts.items())
-    return text + (f"（ほかに読み取れない部分 {other} か所）" if other else "")
+    return "、".join(f"{k} {v} つ" for k, v in counts.items())
 
 
 # ---------- 説明（description）のないコマンド ----------
 
-# settings.json の ask に当たり、確認の画面が出るコマンド
-ASK_RULES = re.compile(CMD + r"(?:git\s+(?:-C\s+\S+\s+)?push|gh\s+(?:pr|issue)\s+(?:create|merge|comment|review|close))\b")
-
-
-def needs_description(inp: dict, cmd: str, asking: bool) -> str | None:
+def needs_description(inp: dict) -> str | None:
     """確認の画面が出るコマンドに、説明がなければ止める。画面が出ないコマンドは見ない
     （メインのセッションでも 5% ほど説明がなく、全部に求めると打ち直しが増えるため。2026-12-04）。"""
     if (inp.get("description") or "").strip():
         return None
-    if asking or ASK_RULES.search(cmd):
-        return ("Bash の description（何をするコマンドかの説明）がない。確認の画面には description が出るので、"
-                "ユーザーが判断できるよう、日本語で description を付けて打ち直す。")
-    return None
+    return ("Bash の description（何をするコマンドかの説明）がない。確認の画面には description が出るので、"
+            "ユーザーが判断できるよう、日本語で description を付けて打ち直す。")
 
 
-# ---------- settings の ask に当たる操作の説明 ----------
-# settings の ask で出る確認の画面に、何が起きるかを足す（2026-12-04）。ask のルールは残し、ここは説明だけを出す
+# ---------- 外へ出すコマンドの説明 ----------
+# settings に ask のルールはなく、ここで聞く。ルールがあると、確認の画面にこの説明が出ないため（2026-12-04）
 
 def git_out(path: str, *args) -> str | None:
     try:
@@ -369,93 +997,150 @@ def git_out(path: str, *args) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def tokens(line: str) -> list[str] | None:
-    """1 行を、引用符を考えて語に分け、最初の ; && || | & で止める。heredoc で渡す本文は __HEREDOC__ に置き換える。"""
-    line = re.sub(r"\"\$\(cat\s+<<-?\s*['\"]?\w+['\"]?\s*\)?\"?\s*$", "__HEREDOC__", line)
-    try:
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        out = []
-        skip = False
-        for t in lex:
-            if skip:  # リダイレクトの行き先（2>&1 の 1、> file の file）
-                skip = False
-                continue
-            if t in (";", "&&", "||", "|", "&", ";;"):
-                break
-            if re.fullmatch(r"[<>&]*[<>][<>&]*", t):  # リダイレクト（> >> 2> >& &> <）は引数ではない
-                if out and out[-1].isdigit():
-                    out.pop()  # 2>&1 の 2
-                skip = True
-                continue
-            out.append(t)
-        return out
-    except ValueError:
-        return None
+def push_args(args: list[str]) -> tuple[list[str], set[str]]:
+    """git push の (リモートと refspec, オプション)。-uf のような、まとめた 1 文字も分ける。"""
+    pos, flags, repo, i = [], set(), None, 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            pos += args[i:]
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if name in ("--push-option", "--receive-pack", "--exec", "--repo"):
+                if not eq:
+                    val = args[i] if i < len(args) else ""
+                    i += 1
+                repo = val if name == "--repo" else repo
+            else:
+                flags.add(name)
+        elif a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 1):
+                if ch == "o":  # 残りか次の語が、-o の値
+                    i += k == len(a) - 1
+                    break
+                flags.add("-" + ch)
+        else:
+            pos.append(a)
+    return (pos or ([repo] if repo else [])), flags
 
 
-def repo_path(cmd: str, m: re.Match, cwd: str, c_path: str | None) -> str:
-    path = expand(c_path or last_cd(cmd, m.start() + 1, cwd) or ".", {})
-    path = os.path.expanduser(path)
-    return path if os.path.isabs(path) else os.path.join(cwd or ".", path)
+def stays_in_temp(sh: Shell, c: Cmd) -> bool:
+    """push の送り先が、全部一時の場所の中のリポジトリか。打つ場所ではなく送り先で見る（/tmp に clone しても GitHub に届く）。
+    リポジトリをこのコマンドの中で作るときは、git remote add と git clone の引数を読む。少しでも読み取れなければ False。"""
+    path, _, args, opts = git_parts(c)
+    if sh.tainted or "$" in path or any(k.startswith(("GIT_DIR", "GIT_CONFIG", "GIT_COMMON", "GIT_WORK")) for k in c.env):
+        return False
+    if any(o != "-C" and opts[k - 1:k] != ["-C"] and o != "--no-pager" for k, o in enumerate(opts)):
+        return False  # -c や --git-dir で、送り先が変わりうる
+    if not git_sure(c):
+        return False  # cd が失敗すると、元のフォルダのリポジトリから送る
+    pos, _ = push_args(args)
+    remote = pos[0] if pos else None
+    if remote and ("/" in remote or ":" in remote or remote.startswith(".")):
+        urls = [(remote, path)]
+    else:
+        urls = [(u, d) for d, n, u in sh.remotes if d == path and remote in (None, n)]
+        top = git_out(path, "rev-parse", "--show-toplevel") or path
+        names = [remote] if remote else (git_out(path, "remote") or "").split()
+        for n in names:
+            urls += [(u, top) for u in (git_out(path, "remote", "get-url", "--push", "--all", n) or "").splitlines()]
+    return bool(urls) and all(
+        is_local(u) and in_temp(os.path.realpath(os.path.join(base, re.sub(r"^file://", "", u)))) for u, base in urls)
 
 
-def explain_push(cmd: str, cwd: str) -> str | None:
-    parts = []
-    for m in re.finditer(CMD + r"git\s+(?:-C\s+(\S+)\s+)?push\b", cmd):
-        path = repo_path(cmd, m, cwd, m.group(1))
+CURRENT = re.compile(r"\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\s*\)")
+MAKES_COMMITS = {"commit", "merge", "rebase", "pull", "cherry-pick", "revert", "am", "switch", "checkout", "reset"}
+
+
+def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
+    sh = parse(cmd, cwd)
+    parts, before = [], []
+    for c in sh.cmds if sh else []:
+        if c.name != "git":
+            continue
+        path, sub, args, _ = git_parts(c)
+        if sub != "push":
+            before += [sub] if sub in MAKES_COMMITS else []
+            continue
+        if skip_temp and stays_in_temp(sh, c):
+            continue
+        note = "。くり返しの中なので、何回も動く" if c.loop else ""
         common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
         if common is None:
-            parts.append(f"push する（どのリポジトリか読み取れない：{path}）")
+            parts.append(f"push する（どのリポジトリか読み取れない：{path}）{note}")
             continue
         repo = os.path.basename(os.path.dirname(common) if common.endswith("/.git") else common)  # worktree でも元の名前
-        words = tokens(cmd[m.end():].split("\n", 1)[0]) or []
-        flags = [w for w in words if w.startswith("-")]
-        pos = [w for w in words if not w.startswith("-")]
-        force = any(f in ("-f", "--force") or f.startswith("--force-with-lease") for f in flags)
-        for f, what in (("--mirror", "リポジトリをまるごと（mirror）"), ("--all", "ブランチを全部"), ("--tags", "タグを全部")):
-            if f in flags:
-                parts.append(f"{repo} の{what} push する" + ("。強制 push" if force else ""))
-                break
-        else:
-            current = git_out(path, "branch", "--show-current") or "HEAD"
-            remote = pos[0] if pos else None
-            specs = pos[1:]
-            if "--delete" in flags or "-d" in flags:
-                parts.append(f"{repo} のリモート {remote} のブランチ {'・'.join(specs)} を消す")
-                continue
+        pos, flags = push_args(args)
+        force = bool(flags & {"-f", "--force", "--force-with-lease"})
+        note = ("。強制 push（リモートの履歴を書き換える）" if force else "") + (
+            "。手元にないリモートのブランチを消す（--prune）" if "--prune" in flags else "") + note
+        if flags & {"-n", "--dry-run"}:
+            note += "。試しに打つだけで、送らない（--dry-run）"
+        whole = next((w for f, w in (("--mirror", "リポジトリをまるごと（mirror）"), ("--all", "ブランチを全部"),
+                                     ("--branches", "ブランチを全部")) if f in flags), None)
+        if whole:
+            parts.append(f"{repo} の{whole} push する{note}")
+            continue
+        current = git_out(path, "branch", "--show-current") or "HEAD"
+        remote, specs = (pos[0] if pos else None), pos[1:]
+        if flags & {"-d", "--delete"}:
+            parts.append(f"{repo} のリモート {remote} のブランチ {'・'.join(specs)} を消す{note}")
+            continue
+        if "--tags" in flags:
+            parts.append(f"{repo} のタグを全部 push する{note}")
             if not specs:
-                up = git_out(path, "rev-parse", "--abbrev-ref", f"{current}@{{upstream}}")
-                if not up:
-                    parts.append(f"{repo} の {current} を push する（送り先が決まっていない：upstream がない。"
-                                 "このままだと失敗するか、push.autoSetupRemote があれば同じ名前の新しいブランチになる）")
-                    continue
-                remote, dst = up.split("/", 1)
-                specs = [f"{current}:{dst}"]
-            for spec in specs:
-                f = force or spec.startswith("+")
-                spec = spec.lstrip("+")
-                src, _, dst = spec.partition(":")
-                dst = dst or src
-                src = current if src == "HEAD" else src
-                dst = current if dst == "HEAD" else dst
-                if not src:
-                    parts.append(f"{repo} のリモート {remote} のブランチ {dst} を消す")
-                    continue
-                if git_out(path, "rev-parse", "--verify", "-q", f"refs/tags/{src}"):
-                    parts.append(f"{repo} のタグ {src} を {remote} へ push する" + ("。強制 push" if f else ""))
-                    continue
-                target = f"{remote}/{dst}"
-                exists = git_out(path, "rev-parse", "--verify", "-q", f"refs/remotes/{target}")
-                base = target if exists else (git_out(path, "rev-parse", "--abbrev-ref", f"{remote}/HEAD") or f"{remote}/main")
-                commits = [l for l in (git_out(path, "log", "--format=%h %s", f"{base}..{src}") or "").splitlines() if l]
-                coauth = git_out(path, "log", "--format=%(trailers:key=Co-Authored-By,valueonly)", f"{base}..{src}") or ""
-                n_co = sum(1 for l in coauth.splitlines() if l.strip())
-                head = (f"{repo} の {src} を push する（{target} へ{'' if exists else '。新しいブランチ'}）。"
-                        f"コミット {len(commits)} 件、うち Co-Authored-By 付き {n_co} 件"
-                        + ("。強制 push（リモートの履歴を書き換える）" if f else ""))
-                parts.append(head + "".join(f"\n　　{c}" for c in commits[:8]) + ("\n　　…" if len(commits) > 8 else ""))
-    return "\n　".join(parts) if parts else None
+                continue
+        if not specs:
+            # rev-parse の @{upstream} は、手元のブランチだと / がなく、リモートの名前も分けられないので、設定を読む
+            up_remote = git_out(path, "config", f"branch.{current}.remote")
+            merge = git_out(path, "config", f"branch.{current}.merge")
+            if up_remote == "." and merge:
+                parts.append(f"{repo} の {current} を、手元の {re.sub('^refs/heads/', '', merge)} へ push する（外には出ない）{note}")
+                continue
+            if not up_remote or not merge:
+                parts.append(f"{repo} の {current} を push する（送り先が決まっていない：upstream がない。"
+                             f"このままだと失敗するか、push.autoSetupRemote があれば同じ名前の新しいブランチになる）{note}")
+                continue
+            dst = re.sub("^refs/heads/", "", merge)
+            default = git_out(path, "config", "push.default") or "simple"
+            if default == "current" or (default == "simple" and remote not in (None, up_remote)):
+                dst = current
+            elif default == "simple" and dst != current:
+                parts.append(f"{repo} の {current} を push しようとする（upstream が {up_remote}/{dst} で、ブランチの名前と違うので、"
+                             f"このままだと失敗して何も送らない。送るなら git push origin HEAD）{note}")
+                continue
+            remote, specs = remote or up_remote, [f"{current}:{dst}"]
+        for spec in specs:
+            plus = "。強制 push（リモートの履歴を書き換える）" if spec.startswith("+") and not force else ""
+            spec = CURRENT.sub("HEAD", spec.lstrip("+"))
+            if "$" in spec:
+                parts.append(f"{repo} を {remote} へ push する（どのブランチか読み取れない：{spec}）{plus}{note}")
+                continue
+            src, _, dst = spec.partition(":")
+            dst = re.sub("^refs/heads/", "", dst or src)
+            src = current if src == "HEAD" else src
+            dst = current if dst == "HEAD" else dst
+            if not src:
+                parts.append(f"{repo} のリモート {remote} のブランチ {dst} を消す{note}")
+                continue
+            if git_out(path, "rev-parse", "--verify", "-q", f"refs/tags/{src}"):
+                parts.append(f"{repo} のタグ {src} を {remote} へ push する{plus}{note}")
+                continue
+            target = f"{remote}/{dst}"
+            exists = git_out(path, "rev-parse", "--verify", "-q", f"refs/remotes/{target}")
+            base = target if exists else (git_out(path, "rev-parse", "--abbrev-ref", f"{remote}/HEAD") or f"{remote}/main")
+            log = git_out(path, "log", "--format=%h %s", f"{base}..{src}")
+            commits = [l for l in (log or "").splitlines() if l]
+            coauth = git_out(path, "log", "--format=%(trailers:key=Co-Authored-By,valueonly)", f"{base}..{src}") or ""
+            n_co = sum(1 for l in coauth.splitlines() if l.strip())
+            count = "コミットの数は読み取れない" if log is None else f"コミット {len(commits)} 件、うち Co-Authored-By 付き {n_co} 件"
+            if before:
+                count += f"（同じコマンドで先に打つ git {'・'.join(dict.fromkeys(before))} の分は入っていない）"
+            parts.append(f"{repo} の {src} を push する（{target} へ{'' if exists else '。新しいブランチ'}）。{count}{plus}{note}"
+                         + "".join(f"\n    {l}" for l in commits[:8]) + ("\n    …" if len(commits) > 8 else ""))
+    return "\n  ".join(parts) if parts else None
 
 
 def flag(words: list[str], *names: str) -> str | None:
@@ -476,51 +1161,120 @@ def preview(s: str | None, n: int = 120) -> str:
 def body_of(words: list[str], body: tuple, file: tuple) -> str | None:
     """本文の説明。heredoc なら読み取らない。ファイルならファイル名。"""
     b = flag(words, *body)
-    if b == "__HEREDOC__":
+    if b and "__HEREDOC__" in b:
         return "本文は heredoc（読み取らない）"
     if b:
         return f"本文：「{preview(b)}」"
     f = flag(words, *file)
+    if f in ("-", "/dev/stdin"):
+        return "本文は標準入力（heredoc など。読み取らない）"
     return f"本文はファイル {f}" if f else None
 
 
-def explain_gh(cmd: str) -> str | None:
+# gh の、値を取るオプション（これ以外の 1 文字は、まとめて書ける）
+GH_VALUES = {"create": "tbFBHalmprTR", "new": "tbFBHalmprTR", "merge": "tbFAR", "comment": "bFR", "review": "bFR", "close": "cR"}
+GH_LONG = ("--body", "--body-file", "--title", "--subject", "--comment", "--repo", "--reason", "--author-email", "--match-head-commit")
+
+
+def split_short(words: list[str], values: str) -> list[str]:
+    """-sd を -s -d に分ける。値を取るものが混ざっていたら分けない。"""
+    out = []
+    for w in words:
+        if re.fullmatch(r"-[A-Za-z]{2,}", w) and not set(w[1:]) & set(values):
+            out += ["-" + ch for ch in w[1:]]
+        else:
+            out.append(w)
+    return out
+
+
+def gh_parts(c: Cmd) -> tuple[list[str], list[str], str | None]:
+    """gh のコマンドの (pr merge などの 2 語, 残りの引数, -R のリポジトリ)。-R は途中にも書ける。"""
+    pick, repo, w, i = [], None, c.words, 1
+    while i < len(w) and len(pick) < 2:
+        if w[i] in ("-R", "--repo"):
+            repo = w[i + 1] if i + 1 < len(w) else None
+            i += 1
+        elif w[i].startswith("--repo="):
+            repo = w[i].split("=", 1)[1]
+        elif not w[i].startswith("-"):
+            pick.append(w[i])
+        i += 1
+    return pick, w[i:], repo or flag(w[i:], "-R", "--repo")
+
+
+def explain_gh(cmd: str, cwd: str = "/") -> str | None:
     parts = []
-    for m in re.finditer(CMD + r"gh\s+(pr|issue)\s+(create|merge|comment|review|close)\b", cmd):
-        kind, verb = m.group(1), m.group(2)
-        words = tokens(cmd[m.end():].split("\n", 1)[0])
-        if words is None:
-            parts.append(f"gh {kind} {verb}（引数を読み取れない）")
+    for c in commands(cmd, cwd, "gh"):
+        pick, words, repo = gh_parts(c)
+        if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in ("create", "new", "merge", "comment", "review", "close"):
             continue
-        num = next((w for w in words if re.fullmatch(r"#?\d+|https://\S+", w)), "")
-        what = {"pr": "PR", "issue": "issue"}[kind] + (f" {num}" if num else "")
-        repo = flag(words, "-R", "--repo")
-        what += f"（{repo}）" if repo else ""
+        kind, verb = pick
+        words = split_short(words, GH_VALUES[verb])
+        num = "" if verb in ("create", "new") else (positional(words, GH_VALUES[verb], GH_LONG) or [""])[0]
+        what = {"pr": "PR", "issue": "issue"}[kind] + (f" {num}" if num else "") + (f"（{repo}）" if repo else "")
         body = body_of(words, ("--body", "-b"), ("--body-file", "-F"))
-        if verb == "create":
+        if verb in ("create", "new"):
             if "--fill" in words or "-f" in words:
                 title = "題と本文はコミットから"
             else:
                 t = flag(words, "--title", "-t")
                 title = f"「{preview(t)}」" if t else "（題の指定なし）"
             base = flag(words, "--base", "-B")
-            parts.append(f"{what} を作る：{title}" + (f"（{base} へ）" if base else "") + (f"。{body}" if body else ""))
+            text = f"{what} を作る：{title}" + (f"（{base} へ）" if base else "") + (f"。{body}" if body else "")
         elif verb == "merge":
             labels = {"--merge": "マージコミット", "--squash": "squash", "--rebase": "rebase", "--delete-branch": "ブランチを消す",
                       "--admin": "保護を無視する（--admin）", "--auto": "条件がそろったら自動で"}
-            opts = [labels[o] for o in labels if o in words or (o == "--delete-branch" and "-d" in words)]
-            parts.append(f"{what} をマージする" + (f"（{'・'.join(opts)}）" if opts else ""))
+            shorts = {"--merge": "-m", "--squash": "-s", "--rebase": "-r", "--delete-branch": "-d"}
+            opts = [labels[o] for o in labels if o in words or shorts.get(o) in words]
+            text = f"{what} をマージする" + (f"（{'・'.join(opts)}）" if opts else "")
         elif verb == "review":
             how = next((label for o, label in (("--approve", "承認する"), ("-a", "承認する"),
                                                 ("--request-changes", "修正を求める"), ("-r", "修正を求める"),
                                                 ("--comment", "コメントする"), ("-c", "コメントする")) if o in words), "レビューする")
-            parts.append(f"{what} を{how}（相手に通知が飛ぶ）" + (f"。{body}" if body else ""))
+            text = f"{what} を{how}（相手に通知が飛ぶ）" + (f"。{body}" if body else "")
         elif verb == "comment":
-            parts.append(f"{what} にコメントする（相手に通知が飛ぶ）" + (f"。{body}" if body else "。本文の指定なし"))
+            text = f"{what} にコメントする（相手に通知が飛ぶ）" + (f"。{body}" if body else "。本文の指定なし")
         else:
-            c = flag(words, "--comment", "-c")
-            parts.append(f"{what} を閉じる" + (f"。コメント：「{preview(c)}」" if c else ""))
-    return "\n　".join(parts) if parts else None
+            t = flag(words, "--comment", "-c")
+            text = f"{what} を閉じる" + ("（ブランチを消す）" if {"-d", "--delete-branch"} & set(words) else "") + (f"。コメント：「{preview(t)}」" if t else "")
+        parts.append(text + ("。くり返しの中なので、何回も動く" if c.loop else ""))
+    return "\n  ".join(parts) if parts else None
+
+
+# 構文を読み取れないとき（引用符が閉じていないなど）と、guard.py が落ちたときに、外へ出すコマンドらしいかを文字だけで見る
+LOOSE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b|\bgh\b[^;&|\n]*\b(?:pr|issue)\b[^;&|\n]*\b(?:create|new|merge|comment|review|close)\b")
+
+
+def looks_outward(cmd: str) -> bool:
+    return bool(LOOSE.search(cmd.replace("\\\n", " ")))
+
+
+LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
+               ("brew install", r"\bbrew\s+(?:re)?install\b"), ("gws", r"\bgws\s+\w"), ("hc", r"(?:^|[\s;&|(])hc\s+\w"),
+               ("herdr-core hold", r"\bherdr-core\s+hold\b")]
+
+
+def explain_opaque(cmd: str, cwd: str) -> str | None:
+    """読み取れたが、中身の分からないコマンド（$f や、パイプで渡した bash など）があり、push か gh の書き込みらしい語もある。"""
+    sh = parse(cmd, cwd)
+    if not sh or not sh.opaque:
+        return None
+    push = re.search(r"\bgit\b", cmd) and re.search(r"(?<!stash )\bpush\b", cmd)
+    gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|merge|comment|review|close)\b", cmd)
+    if not push and not gh:
+        return None
+    return "中身を読み取れないコマンド（変数・パイプ・heredoc で渡すもの）があり、push か gh の書き込みが入っているらしい。コマンドを見て判断する"
+
+
+def explain_unreadable(cmd: str, cwd: str) -> str | None:
+    """読み取れないときは、ほかの判定が何も見ないので、文字だけで見て聞く。bash は、構文エラーの前の行までは動かす。"""
+    if parse(cmd, cwd) is not None:
+        return None
+    flat = cmd.replace("\\\n", " ")
+    found = (["push か gh の書き込み"] if looks_outward(cmd) else []) + [name for name, pat in LOOSE_LOCAL if re.search(pat, flat)]
+    if not found:
+        return None
+    return f"コマンドの形を読み取れないが、{'・'.join(found)}が入っているらしい。コマンドを見て判断する"
 
 
 # 先に出す引数（宛先・題・時刻）。ここにないものも、渡されたものは全部出す（引数名をツールごとに当てにしない）
@@ -539,10 +1293,10 @@ def explain_mcp(tool: str, inp: dict) -> str:
             continue
         fields.append(f"{k}: {preview(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))}")
     name = tool.split("__")[-1]
-    return f"{name}（外に送る・人に通知が飛ぶ）" + "".join(f"\n　　{f}" for f in fields)
+    return f"{name}（外に送る・人に通知が飛ぶ）" + "".join(f"\n    {f}" for f in fields)
 
 
-# settings の ask にある送信系の MCP ツール（settings.json の PreToolUse の matcher と合わせる）
+# guard.py が聞く、送信系の MCP ツール（settings に ask のルールはない。settings.json の PreToolUse の matcher と合わせる）
 SEND_TOOLS = re.compile(
     r"mcp__slack-[a-z]+__slack_(?:send_message|schedule_message)"
     r"|mcp__claude_ai_Gmail__(?:send_message|reply|forward)"
@@ -563,19 +1317,15 @@ def decide(d: dict) -> tuple[str, str] | None:
         r = check_secrets(cmd)
         if r:
             return "deny", r
-        body_free = strip_heredocs(cmd)  # heredoc の本文はコマンドとして見ない
-        for check in (lambda: check_herdr(body_free), lambda: check_gws(body_free, cwd),
-                      lambda: check_branch(body_free, cwd)):
-            r = check()
+        for r in (check_herdr(cmd), check_gws(cmd, cwd), check_branch(cmd, cwd)):
             if r:
                 return "deny", r
-        asks = [r for r in (check_brew(body_free), check_rm(body_free, cwd),
-                            explain_push(body_free, cwd), explain_gh(body_free)) if r]
-        r = needs_description(inp, body_free, bool(asks))
-        if r:
-            return "deny", r
+        asks = [r for r in (check_brew(cmd), check_rm(cmd, cwd), explain_push(cmd, cwd, skip_temp=True),
+                            explain_gh(cmd, cwd), explain_unreadable(cmd, cwd)) if r]
+        asks = asks or [r for r in (explain_opaque(cmd, cwd),) if r]
         if asks:
-            return "ask", "　".join(asks) + "\n　このコマンドの中身：" + summarize(body_free)
+            r = needs_description(inp)
+            return ("deny", r) if r else ("ask", "\n  ".join(asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd))
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)
@@ -586,20 +1336,39 @@ def decide(d: dict) -> tuple[str, str] | None:
     return None
 
 
+def fail_closed(d: dict) -> bool:
+    """settings の ask のルールを外して guard.py だけで聞いている操作か。guard.py が落ちても、これは聞く。"""
+    tool = d.get("tool_name") or ""
+    cmd = (d.get("tool_input") or {}).get("command", "") if tool == "Bash" else ""
+    return bool(SEND_TOOLS.fullmatch(tool) or looks_outward(cmd))
+
+
 def main():
     try:
         d = json.load(sys.stdin)
+        assert isinstance(d, dict)
+    except Exception as e:  # 何を打つのかも分からない：失敗で終わり、onFailure に任せる（Bash と送信は止まり、Write・Edit は通る）
+        print(f"guard.py: 入力を読めない：{type(e).__name__}", file=sys.stderr)
+        sys.exit(1)
+    try:
         res = decide(d)
-    except Exception as e:  # フックの失敗で作業を止めない
+    except Exception as e:
         print(f"guard.py: {e}", file=sys.stderr)
-        return
+        # ほかの操作は、フックの失敗で作業を止めない。push・gh・送信は settings のルールがないので、落ちても聞く（2026-12-04）
+        try:
+            res = ("ask", f"guard.py が落ちたので、中身を説明できない（{type(e).__name__}: {e}）。コマンドを見て判断する") \
+                if fail_closed(d) else None
+        except Exception:
+            res = None
+        if not res:
+            return
     if res:
         decision, reason = res
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,
             "permissionDecisionReason": f"[guard] {reason}",
-        }}, ensure_ascii=False))
+        }}))  # ensure_ascii のまま：壊れた絵文字（片方だけのサロゲート）があっても、書き出しで落ちない
 
 
 if __name__ == "__main__":

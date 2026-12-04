@@ -89,17 +89,23 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | API キー・トークン・秘密鍵・パスワード入りの URL（Bash・Write・Edit） | mistakes.md（秘密の値をコマンドに通さない） | 止める |
 | `herdr-core hold` を打つ、core が動いていないのに `hc` を打つ | CLAUDE.md（Herdr アプリ） | 止める |
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
-| main のチェックアウトで `git switch -c`・`checkout -b` | CLAUDE.md（Herdr アプリ） | 止める |
+| main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
 | `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にある、変数で読めない | settings の `Bash(rm *)` の代わり（一時の場所の片付けで聞かないように） | 消し先とその場所（git の中か外か）を出して聞く |
-| 確認の画面が出るコマンド（上の 2 つと、settings の ask の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
+| 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
 - テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
-- フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。
+- コマンドは、正規表現ではなくシェルの構文（引用符・heredoc・`$( )`・`for` や `if`・`timeout` などの前置き・`bash -c`・`cd`）を読んで見る。引用符の中の文字（`grep 'git push'` など）はコマンドとみなさない。引用符が閉じていないなど、読み取れないときは、文字だけを見て、push か gh の書き込みらしければ聞く。
+  中身の分からないコマンド（`$f` や、パイプで渡した bash など）があるときは、push か gh の書き込みらしい語が同じコマンドにあれば聞く。
+  読めないもの：Python などのスクリプトの中から打つ push、スクリプトのファイルの中の push、`ssh` の先で打つ push、git とシェルの alias。
+- フックの中で例外が出たときは、何も止めずに通す（作業を止めないため）。ただし、下の 3 つ（外へ出す操作）は聞く。
 - guard.py が聞くときは、理由のあとに「このコマンドの中身」として、サブコマンドを数えて日本語で並べる（例：`cd（移動） 1 つ、rm（消す） 1 つ、git commit 1 つ`）。
-- settings の ask に当たる操作にも、確認の画面に説明を出す（ask のルールはそのまま残す）。
+- 外へ出す操作（下の 3 つ）は、settings の ask のルールを外し、guard.py だけで聞いて、確認の画面に説明を出す。settings のルールが当たると、確認の画面はルールのものになり、guard.py の説明が出ないため（2026-12-04 に画面で確かめた）。
+  フック自体が動かないときは、理由で変わる。guard.py のファイルがないときは、python3 が終了コード 2 で終わるので、Bash・Write・Edit・送信が全部止まる。python3 がない、guard.py に構文エラーがある、時間切れのときは、Bash と送信だけが止まる（`"onFailure": "block"`）。Write・Edit には付けず、Claude が guard.py を直せるようにしてある。2026-12-04 に、構文エラーの guard.py で Bash が止まり Write が通ることを確かめた。
   - `git push`：どのリポジトリのどのブランチを、どこへ送るか（`HEAD`・`src:dst`・`+`・`:dst` の refspec も読む）。送るコミットの数と一覧（8 件まで）、Co-Authored-By 付きの数、強制 push かどうか。削除、タグ、`--all`・`--mirror`、upstream がないときは、それぞれそう書く。リポジトリが読めないときは件数を出さない。
+    送り先が全部、一時の場所（rm と同じ）の中のリポジトリなら聞かない。打つ場所ではなく送り先で見る（`/tmp` に clone したリポジトリからでも、GitHub に送るなら聞く）。`cd` が失敗すると別のリポジトリから送る形や、同じコマンドの中で送り先の設定を変える形は聞く。
   - `gh pr`・`gh issue` の create・merge・comment・review・close：題、送り先、マージの仕方（`--delete-branch`・`--admin`・`--auto` も）、承認か修正の依頼か、本文の頭。本文を heredoc で渡したときは読み取らず、そう書く。
   - Slack の送信・予約送信、Gmail の送信・返信・転送、Calendar の予定の作成・変更・削除・出欠：渡された引数を全部出す（宛先・題・時刻などを先に）。引数名はツールごとに違うので、決め打ちしない。settings.json の PreToolUse の matcher と、guard.py の `SEND_TOOLS` をそろえる。
 - 2026-12-04 に、この 1 週間の Bash（約 7,000 回）に当てて確かめた。止まるのは description のない 47 回と、10 月の事故と同じ形の heredoc 1 回。rm で聞くのは約 100 回（前は rm を全部聞いていた）。
+- 同じ日に、シェルの構文を読む形に変えて、過去 2 週間の Bash（約 11,000 回）で前の版と比べた。判定が変わったのは 34 回で、`for` の中の push などを新しく聞き、`grep` の検索文字などは聞かなくなった。読み取れなかったのは 1 回。
