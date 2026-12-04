@@ -46,6 +46,7 @@ export default class PdfView extends View {
     this.sizes = []; // ページごとの大きさ（pt）{ w, h }
     this.pngs = []; // ページごとの PNG（~/.config/herdr-app からの相対）。まだなら undefined
     this.dir = null; // 今出している PNG のフォルダ（相対）
+    this.leftovers = []; // 描き直しに失敗したが、ページを差し替えたので残しているフォルダ（相対）。次に描き終えたときか、閉じるときに消す
     this.error = null;
     this.rendering = false;
     this.again = false;
@@ -91,7 +92,15 @@ export default class PdfView extends View {
   async close() {
     this.watch?.cancel();
     this.scroll.release();
-    if (this.dir) await exec("/bin/rm", ["-rf", `${appHome()}/${this.dir}`]);
+    const dirs = [this.dir, ...this.leftovers].filter(Boolean);
+    if (dirs.length) await exec("/bin/rm", ["-rf", ...dirs.map((d) => `${appHome()}/${d}`)]);
+  }
+
+  // 前に描いたフォルダ（this.dir と leftovers）を、keep 以外消す
+  dropOld(keep) {
+    const dirs = [this.dir, ...this.leftovers].filter((d) => d && d !== keep);
+    this.leftovers = [];
+    if (dirs.length) exec("/bin/rm", ["-rf", ...dirs.map((d) => `${appHome()}/${d}`)]);
   }
 
   open(cx) {
@@ -104,7 +113,7 @@ export default class PdfView extends View {
   switchTo(file, cx) {
     this.toTop = this.file !== null && this.sizes.length > 0; // 別のファイルに替えたときは、ページの大きさがわかってから先頭に戻す（0 枚のうちに戻すと、ずれた所から始まる）
     const seq = ++this.seq;
-    if (this.dir) exec("/bin/rm", ["-rf", `${appHome()}/${this.dir}`]);
+    this.dropOld(null);
     this.file = file;
     this.sizes = [];
     this.pngs = [];
@@ -182,11 +191,12 @@ export default class PdfView extends View {
           this.done += to - from;
           cx.notify();
         }
-        const old = this.dir;
+        this.dropOld(rel);
         this.dir = rel;
-        if (old && old !== rel) exec("/bin/rm", ["-rf", `${appHome()}/${old}`]);
       } catch (e) {
-        exec("/bin/rm", ["-rf", out]);
+        // ページを差し替えたあとで失敗したら、out は消さずに残す（消すと、出しているページが消える）
+        if (!stale() && this.pngs.some((p) => p?.startsWith(`${rel}/`))) this.leftovers.push(rel);
+        else exec("/bin/rm", ["-rf", out]);
         if (!stale()) this.error = String(e.message ?? e);
       } finally {
         this.rendering = false;

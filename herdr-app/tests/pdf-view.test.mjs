@@ -44,6 +44,8 @@ async function open(file, pdfs, opts) {
   await tick();
   return { v, cx };
 }
+// rm -rf / rm -f で消したパス（1 回の rm で複数を消すこともある）
+const removedPaths = () => state.log.filter((c) => c[0] === "/bin/rm").flatMap((c) => c.slice(2));
 const a4 = (n) => Array.from({ length: n }, () => [595, 842]);
 
 test("大きなページは、長い辺が 4096px を超えない細かさで描く", async () => {
@@ -86,4 +88,32 @@ test("描いている途中で別の PDF に替えても、前の PDF のペー�
   g.take(() => true).resolve(ok(pagesXml(pdfs["/d/B.pdf"])));
   await tick();
   assert.equal(v.sizes.length, 3);
+});
+
+test("描き直しの途中で失敗しても、出しているページの PNG を消さない", async () => {
+  const pdfs = { "/d/C.pdf": a4(24) };
+  const { v, cx } = await open("/d/C.pdf", pdfs);
+  assert.equal(v.pngs.filter(Boolean).length, 24);
+  // 描き直し（ファイルが書き換わった）。9〜16 ページの mutool draw が timeout で失敗する
+  const base = handler(pdfs);
+  state.handler = async (cmd, args) => {
+    if (isDraw(cmd, args) && drawRange(args)[0] === 9) throw new Error("timeout");
+    return base(cmd, args);
+  };
+  await new Promise((r) => setTimeout(r, 2)); // 描き直しのフォルダの名前（Date.now()）を、前と違うものにする
+  v.build(cx);
+  await tick();
+  assert.match(v.error, /timeout/);
+  const removed = removedPaths();
+  for (const p of v.pngs) {
+    const dir = `/H/.config/herdr-app/${p.slice(0, p.lastIndexOf("/"))}`;
+    assert.ok(!removed.includes(dir), `出している ${p} のフォルダを消した`);
+  }
+  // 閉じたら、前のフォルダも描き直しのフォルダも消す
+  const dirs = new Set(v.pngs.map((p) => `/H/.config/herdr-app/${p.slice(0, p.lastIndexOf("/"))}`));
+  assert.equal(dirs.size, 2);
+  state.log = [];
+  await v.close();
+  const closed = removedPaths();
+  for (const d of dirs) assert.ok(closed.includes(d), `閉じても ${d} が残る`);
 });
