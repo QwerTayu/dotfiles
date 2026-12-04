@@ -87,14 +87,31 @@ fi
 # cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
 # cc-calendar: ログインしたときに cc-calendar を http://127.0.0.1:18765 で裏で起動する）
 # （plist はリンクではなくコピー。plist を変えたら setup.sh を実行し直す）
+# launchctl bootout は、ジョブを外し終わる前に返ることがある。外し終わる前に bootstrap すると「Bootstrap failed: 5」で
+# 失敗し、set -e で setup.sh がそこで止まる（ジョブは外れたまま）。外し終わるのを 5 秒まで待ってから登録し、
+# それでも失敗したら 1 秒おいて 1 回やり直す。やり直しても失敗したら知らせて、setup.sh は続ける
+load_agent() {
+  local label="$1" plist="$2" target="gui/$(id -u)" i
+  launchctl bootout "$target/$label" 2>/dev/null || true
+  for i in $(seq 1 50); do
+    launchctl print "$target/$label" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+  if ! launchctl bootstrap "$target" "$plist" 2>/dev/null; then
+    sleep 1
+    if ! launchctl bootstrap "$target" "$plist"; then
+      echo "launchd: $label の登録に失敗（あとで launchctl bootstrap $target $plist を手で打つ）" >&2
+      return 0
+    fi
+  fi
+  echo "launchd: $label"
+}
 mkdir -p "$HOME/Library/LaunchAgents"
 for src in "$DOTFILES"/launchd/*.plist; do
   label="$(basename "$src" .plist)"
   PLIST="$HOME/Library/LaunchAgents/$label.plist"
   cp "$src" "$PLIST"
-  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "launchd: $label"
+  load_agent "$label" "$PLIST"
 done
 
 # Python は uv で管理する（Homebrew の Python は使わない）。uv の Python 3.15 を ~/.local/bin の python / python3 にする
