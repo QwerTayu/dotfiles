@@ -310,7 +310,7 @@ export default class PdfView extends View {
     } else if (!n) {
       body = v_flex().flex_1().items_center().justify_center().text_color(t.muted).text_size(13).child("読み込み中…");
     } else if (this.mode === "scroll") {
-      // 見えているページだけを描く仮想リスト。拡大して欄より広くなったら、リストごと横にスクロールする
+      // 見えているページだけを画面に出す仮想リスト（PNG は build() が全ページ作る）。拡大して欄より広くなったら、リストごと横にスクロールする
       const heights = this.sizes.map((_, i) => this.pageHeight(i) + GAP + (i === 0 ? PAD : 0) + (i === n - 1 ? PAD - GAP : 0));
       const contentW = Math.max(this.width, Math.max(...this.sizes.map((_, i) => this.scrollWidth(i))) + PAD * 2);
       const list = v_virtual_list("pages", n, heights, (i) => `p${i}`, (range) => {
