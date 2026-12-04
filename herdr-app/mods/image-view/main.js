@@ -21,6 +21,9 @@ const MAX_SIDE = 4096;
 const HEADER_H = 34;
 const PAD = 16; // 画像のまわりの余白（px）
 const ZOOM_MIN = 0.05, ZOOM_MAX = 16;
+// 開いている間、写したファイルを 1 時間ごとに touch する。開くたびに 1 日より古いキャッシュを消すので、
+// 1 日以上開いたままのペインのファイルが消されないようにする
+const KEEP_ALIVE = 60 * 60 * 1000;
 
 const dirname = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
 const basename = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -57,6 +60,12 @@ export default class ImageView extends View {
     if (!checking()) exec("/usr/bin/find", [`${appHome()}/${CACHE_REL}`, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+0", "-exec", "/bin/rm", "-rf", "{}", "+"]).catch(() => {});
     const file = props()?.file;
     if (file) this.switchTo(file, cx);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        await cx.sleep(KEEP_ALIVE);
+        if (this.img) exec("/usr/bin/touch", [`${appHome()}/${this.img.path}`]).catch(() => {});
+      }
+    });
     // 外からの操作（`herdr-app do image-view.<命令>`）: next / prev / fit / actual / zoom-in / zoom-out / focus
     cx.spawn(async (cx) => {
       for (;;) {

@@ -22,6 +22,9 @@ const HEADER_H = 34;
 const GAP = 14; // ページの間（px）
 const PAD = 20;
 const ZOOM_MIN = 0.2, ZOOM_MAX = 6;
+// 開いている間、写したファイルを 1 時間ごとに touch する。開くたびに 1 日より古いキャッシュを消すので、
+// 1 日以上開いたままのペインのファイルが消されないようにする
+const KEEP_ALIVE = 60 * 60 * 1000;
 
 const dirname = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
 const basename = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -69,9 +72,18 @@ export default class PdfView extends View {
     this.scroll = VirtualListScrollHandle.new();
     this.watch = null;
     this.seq = 0;
+    this.building = null; // 描いている途中のフォルダ（相対）。閉じたら、これも消す
+    this.closed = false;
     if (!checking()) exec("/usr/bin/find", [`${appHome()}/${CACHE_REL}`, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+0", "-exec", "/bin/rm", "-rf", "{}", "+"]).catch(() => {});
     const file = props()?.file;
     if (file) this.switchTo(file, cx);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        await cx.sleep(KEEP_ALIVE);
+        const dirs = [this.dir, ...this.leftovers, this.building].filter(Boolean);
+        if (dirs.length) exec("/usr/bin/touch", dirs.map((d) => `${appHome()}/${d}`)).catch(() => {});
+      }
+    });
     // 外からの操作（`herdr-app do pdf-view.<命令>`）: scroll / pages / next / prev / first / last / page-N / zoom-in / zoom-out / fit / focus
     cx.spawn(async (cx) => {
       for (;;) {
@@ -97,9 +109,10 @@ export default class PdfView extends View {
   }
 
   async close() {
+    this.closed = true;
     this.watch?.cancel();
     this.scroll.release();
-    const dirs = [this.dir, ...this.leftovers].filter(Boolean);
+    const dirs = [this.dir, ...this.leftovers, this.building].filter(Boolean);
     if (dirs.length) await exec("/bin/rm", ["-rf", ...dirs.map((d) => `${appHome()}/${d}`)]);
   }
 
@@ -150,8 +163,9 @@ export default class PdfView extends View {
     const seq = this.seq, file = this.file;
     const rel = `${CACHE_REL}/${Date.now()}`;
     const out = `${appHome()}/${rel}`;
+    this.building = rel;
     cx.spawn(async (cx) => {
-      const stale = () => seq !== this.seq || file !== this.file;
+      const stale = () => this.closed || seq !== this.seq || file !== this.file;
       try {
         const st = await exec("/usr/bin/stat", ["-f", "%Fm", file]);
         if (st.code !== 0) throw new Error(`ファイルがありません: ${file}`);
@@ -209,7 +223,9 @@ export default class PdfView extends View {
         else exec("/bin/rm", ["-rf", out]);
         if (!stale()) this.error = String(e.message ?? e);
       } finally {
+        if (this.building === rel) this.building = null;
         this.rendering = false;
+        if (this.closed) return;
         cx.notify();
         if (this.file && (this.again || file !== this.file)) this.build(cx);
       }

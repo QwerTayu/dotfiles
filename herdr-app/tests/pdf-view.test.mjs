@@ -149,3 +149,28 @@ test("mutool が入っていないときは、入れ方を案内する", async (
   await tick();
   assert.match(v.error, /mutool がありません（brew install mupdf-tools）/);
 });
+
+test("描いている途中で閉じたら、描きかけのフォルダも消す", async () => {
+  const g = gated();
+  const { v } = await open("/d/A.pdf", { "/d/A.pdf": a4(24) }, { g, hold: (cmd, args) => isDraw(cmd, args) && drawRange(args)[0] === 9 });
+  const draw = g.take(() => true);
+  assert.ok(draw, "9〜16 ページの mutool draw が来ていない");
+  const out = draw.args.find((a) => a.endsWith("/p-%d.png")).replace("/p-%d.png", "");
+  await v.close();
+  assert.ok(removedPaths().includes(out), `閉じても ${out} が残る`);
+  // 閉じたあとに mutool が返っても、続きを描かない
+  const before = state.log.length;
+  draw.resolve(ok());
+  await tick();
+  assert.ok(!state.log.slice(before).some((c) => isDraw(c[0], c.slice(1))), "閉じたあとも描き続けた");
+});
+
+test("開いている間は、使っているフォルダを定期的に touch する（1 日たった掃除で消されない）", async () => {
+  const { v, cx } = await open("/d/A.pdf", { "/d/A.pdf": a4(3) });
+  state.log = [];
+  cx.wake();
+  await tick();
+  const touch = state.log.find((c) => c[0] === "/usr/bin/touch");
+  assert.ok(touch, "touch していない");
+  assert.ok(touch.includes(`/H/.config/herdr-app/${v.dir}`));
+});

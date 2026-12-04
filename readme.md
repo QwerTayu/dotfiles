@@ -434,7 +434,8 @@ git push
   文字の PDF なら 300 ページで 8 秒・12MB ほど。画像の多い PDF やスキャンした PDF はページ数に応じて重くなり（1 ページ数 MB）、
   描き直しの間は前の PNG も残すので、容量はその 2 倍になる。
   文字は選べない（画像なので）。文字を選ぶときは「Preview」で既定のアプリで開く。
-  どちらも、写した画像は `~/.config/herdr-app/cache/image-view/`・`pdf-view/` に置き、ペインを閉じると消す（残ったものは 1 日たつと消す）。
+  どちらも、写した画像は `~/.config/herdr-app/cache/image-view/`・`pdf-view/` に置き、ペインを閉じると消す（描いている途中に閉じたときも消す）。
+  mod の読み直しなどで残ったものは 1 日たつと消す。開いているペインのものは 1 時間ごとに touch するので、1 日以上開いていても消えない。
   長い辺が 4096px を超える画像は、そのまま出すと真っ白になったので、Image View は縮めた PNG を出し、PDF View は細かさを下げて描く。
   `herdr-app/tests/` に、mod の `main.js` を node で動かすテストがある（`herdr`・`gpui-kit`・`gpui-base` は `tests/mocks/` に差し替える）。
   `node --import ./herdr-app/tests/register.mjs --test 'herdr-app/tests/*.test.mjs'` で動かす。

@@ -72,3 +72,13 @@ test("同じフォルダの中で隠しファイルに替えても、一覧に�
   await tick();
   assert.ok(v.siblings.includes("/d/.hidden.png"), JSON.stringify(v.siblings));
 });
+
+test("開いている間は、写した画像を定期的に touch する（1 日たった掃除で消されない）", async () => {
+  const { v, cx } = await open("/d/a.png");
+  state.log = [];
+  cx.wake();
+  await tick();
+  const touch = state.log.find((c) => c[0] === "/usr/bin/touch");
+  assert.ok(touch, "touch していない");
+  assert.ok(touch.includes(`/H/.config/herdr-app/${v.img.path}`));
+});
