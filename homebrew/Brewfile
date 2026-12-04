@@ -24,6 +24,8 @@ brew "hunk"
 brew "mas"
 # Polyglot runtime manager (asdf rust clone)
 brew "mise"
+# Lightweight PDF and XPS viewer
+brew "mupdf-tools"
 # Extremely fast Python package installer and resolver, written in Rust
 brew "uv"
 # Generate your Xcode project from a spec file and your folder structure
