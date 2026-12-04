@@ -436,6 +436,15 @@ class Explain(unittest.TestCase):
         self.assertIsNone(gh("gh api -i repos/a/b/issues/3/comments"))
         self.assertIsNone(gh("gh api -iq .id repos/a/b/issues/3/comments"))
 
+    def test_gh_api_unclear_endpoint(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        for c in ("for p in issues/3 pulls/4; do gh api repos/a/b/$p/comments -f body=x; done", 'gh api "repos/a/b/$kind/3/comments" -f body=x',
+                  "echo x | xargs -I{} gh api -X DELETE {}", "echo x | xargs gh api -X DELETE", "gh api -X POST repos/$R/$kind/3/comments"):
+            self.assertIn("宛先を読み取れない", gh(c) or "", c)
+        for c in ("gh api -X PUT repos/a/b/branches/main/protection --input x", "gh api -X PUT repos/a/b/collaborators/$u -f permission=push",
+                  "gh api -X PATCH repos/$R -f x=y", "gh api -X PUT repos/$O/$N/branches/main/protection", "gh api -X POST user/repos -f name=x"):
+            self.assertIsNone(gh(c), c)
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",

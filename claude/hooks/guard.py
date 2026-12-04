@@ -1232,6 +1232,19 @@ def api_parts(c: Cmd) -> tuple[str, str, dict, str | None] | None:
     return method or ("POST" if fields or file else "GET"), ends[0] if ends else "", fields, file
 
 
+def api_unclear(end: str) -> bool:
+    """宛先が pulls・issues の下かどうかを読み取れないか（変数や xargs から来る）。"""
+    if not end or "{}" in end or end.startswith("$"):
+        return True
+    seg = re.sub(r"\$\(.*?\)(?=/|$)", "$x", end.split("?")[0].strip("/"), flags=re.S).split("/")
+    if seg[0] != "repos" or len(seg) < 3:
+        return False
+    kind = seg[3] if len(seg) > 3 else ""
+    if seg[1].startswith("$") and not kind.isalpha():  # repos/$R/issues/3：$R が a/b のとき
+        kind = seg[2]
+    return kind.startswith("$")
+
+
 def explain_api(c: Cmd) -> str | None:
     """gh api で PR・issue に書き込むとき（コメント・返信・レビュー・編集・マージなど）の説明。読むだけなら None。"""
     method, end, fields, file = api_parts(c) or ("GET", "", {}, None)
@@ -1242,7 +1255,7 @@ def explain_api(c: Cmd) -> str | None:
         if file or query.startswith(("@", "$", "__HEREDOC__")):
             return "GitHub の API（graphql）を呼ぶ（中身を読み取れないので、書き込みかもしれない）"
         return None
-    if method in ("GET", "HEAD") or not (re.search(r"(?:^|/)(?:pulls|issues)(?:/|$|\?)", end) or end.startswith("$")):
+    if method in ("GET", "HEAD") or not (re.search(r"(?:^|/)(?:pulls|issues)(?:/|$|\?)", end) or api_unclear(end)):
         return None
     m = re.search(r"(?:repos/(.+?)/)?(pulls|issues)(?:/(\d+|\$\{?\w+\}?))?(?=/|$|\?)(.*)", end, re.S)
     if not m:
