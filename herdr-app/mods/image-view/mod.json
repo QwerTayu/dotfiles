@@ -1,0 +1,16 @@
+{
+  "place": "none",
+  "title": "Image View",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Image View",
+      "command": "tab.new",
+      "args": {
+        "mod": "image-view",
+        "name": "Image"
+      },
+      "words": "image picture photo png jpg viewer"
+    }
+  ]
+}

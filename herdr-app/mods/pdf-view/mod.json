@@ -1,0 +1,16 @@
+{
+  "place": "none",
+  "title": "PDF View",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "PDF View",
+      "command": "tab.new",
+      "args": {
+        "mod": "pdf-view",
+        "name": "PDF"
+      },
+      "words": "pdf document paper viewer"
+    }
+  ]
+}

@@ -52,7 +52,11 @@ dotfiles/
 │   ├── mods/spaces-qt/     → ~/.config/herdr-app/mods/spaces-qt/（同梱の spaces を複製し、アバターの色と文字を名前で決める）
 │   ├── mods/md-preview/    → ~/.config/herdr-app/mods/md-preview/（Markdown を整形して出す。Marp は 1 枚ずつめくる・縦に並べるを切り替え）
 │   ├── mdview.sh           → ~/.local/bin/mdview（Markdown Preview を今のペインの右に開く）
-│   ├── mods/open-choice/   → ~/.config/herdr-app/mods/open-choice/（ローカルのパスを Cmd+クリックで、既定のアプリか Finder かを選ぶ）
+│   ├── mods/open-choice/   → ~/.config/herdr-app/mods/open-choice/（ローカルのパスを Cmd+クリックで、開き方を選ぶ。画像と PDF は Herdr のビュワーも選べる）
+│   ├── mods/image-view/    → ~/.config/herdr-app/mods/image-view/（画像を見る。拡大・縮小と、同じフォルダの前後の画像へのめくり）
+│   ├── mods/pdf-view/      → ~/.config/herdr-app/mods/pdf-view/（PDF を 1 ページずつ PNG にして見る。縦に並べる・1 ページずつを切り替え）
+│   ├── imgview.sh          → ~/.local/bin/imgview（Image View を今のペインの右に開く）
+│   ├── pdfview.sh          → ~/.local/bin/pdfview（PDF View を今のペインの右に開く）
 │   ├── mods/git-graph/     → ~/.config/herdr-app/mods/git-graph/（コミットの履歴を枝の線つきで出す。コマンドパレットの「Git Graph」）
 │   ├── mods/files-qt/      → ~/.config/herdr-app/mods/files-qt/（同梱の files を複製し、VS Code の Material Icon Theme のアイコンを付ける。アイコンは install-icons.sh が落とす）
 │   ├── mods/tabs-qt/       → ~/.config/herdr-app/mods/tabs-qt/（同梱の tabs を複製し、右上に Git Graph のパネルのボタン「Graph」を足す）
@@ -407,6 +411,7 @@ git push
   Herdr アプリの中では、`mdview ファイル.md` で右のペインに整形して開く（コマンドパレットの「Markdown Preview」でも開ける）。
   ターミナルに出た `.md` のパスを Cmd を押しながらクリックすると、ダイアログで開く（`link.js`。リンクにすると読まれないので `setup.sh` がコピーする）。
   ほかのローカルのパス（`.html`・画像・PDF・フォルダなど）は、Cmd を押しながらクリックすると、既定のアプリで開くか Finder で場所を開くかを選ぶダイアログが出る（mod の `open-choice`）。
+  画像と PDF のときは、1 番に「View in Herdr」（Image View・PDF View のダイアログで開く。下の項目）が加わって 3 択になる。Enter か数字のキーで選べる。
   URL は、mac の普通の開き方（既定のブラウザ）で開く。
   Marp のスライド（frontmatter に `marp: true`）は、mise の marp-cli で 1 枚ずつ PNG にして見せる。「Slides」で 1 枚ずつ（←→ でめくる）、
   「Scroll」で縦に並べる。保存すると表示も更新される。PNG は `~/.config/herdr-app/cache/md-preview/` に作り、ペインを閉じると消す（残ったものは 1 日たつと消す）。
@@ -419,6 +424,22 @@ git push
   mermaid.js（版を決めて npm から 1 度だけ落とし、sha512 で確かめて `~/.local/share/herdr-md-preview/` に置く）を Google Chrome の headless で動かす。
   Marp のスライドの中の Mermaid は、まだ図にならない。
   Herdr アプリの外では、VS Code の拡張機能（`marp-team.marp-vscode`）か、`marp --preview` で見る。
+- 画像と PDF は、Herdr アプリの中で `imgview ファイル`・`pdfview ファイル` で右のペインに開く（コマンドパレットの「Image View」「PDF View」、
+  ターミナルのパスを Cmd+クリックして出る `open-choice` の 1 番でも開ける）。
+  Image View は、ペインに収めて出し、`+` `-` と Cmd+ホイールで拡大・縮小、`0` で収める、`1` で等倍、←→ で同じフォルダの前後の画像に移る。
+  PNG・JPEG・GIF・WebP・SVG はそのまま、HEIC・TIFF・AVIF・BMP・ICO は `sips` で PNG にして出す。
+  PDF View は、mupdf-tools（Brewfile）の `mutool draw` で 200 dpi の PNG にして出す（8 ページずつ描き、描けたぶんから出す）。
+  「Scroll」で縦に並べ、「Pages」で 1 ページずつ（←→ でめくる）。ファイルが書き換わったら（LaTeX のビルドなど）描き直す。
+  画面に出すのは見えているページだけだが、PNG は開いたときと描き直すたびに全ページ作る（見ているページの辺りから描く）。
+  文字の PDF なら 300 ページで 8 秒・12MB ほど。画像の多い PDF やスキャンした PDF はページ数に応じて重くなり（1 ページ数 MB）、
+  描き直しの間は前の PNG も残すので、容量はその 2 倍になる。
+  文字は選べない（画像なので）。文字を選ぶときは「Preview」で既定のアプリで開く。
+  どちらも、写した画像は `~/.config/herdr-app/cache/image-view/`・`pdf-view/` に置き、ペインを閉じると消す（描いている途中に閉じたときも消す）。
+  mod の読み直しなどで残ったものは 1 日たつと消す。開いているペインのものは 1 時間ごとに touch するので、1 日以上開いていても消えない。
+  アプリは 16MiB を超える画像のファイルを描かない（真っ白になる）。Image View は、透過がなければ JPEG にし、透過があれば縦横を縮めて、
+  16MiB に収めたものを出す。PDF View は、16MiB を超えたページの PNG を JPEG にし、大きなページ（ポスターなど）は長い辺が 4096px を超えない細かさで描く。
+  `herdr-app/tests/` に、mod の `main.js` を node で動かすテストがある（`herdr`・`gpui-kit`・`gpui-base` は `tests/mocks/` に差し替える）。
+  `node --import ./herdr-app/tests/register.mjs --test 'herdr-app/tests/*.test.mjs'` で動かす。
 - `~/.local/bin` は `bash_profile` で PATH に入れていて、`setup.sh` が dotfiles のスクリプト（`brew-check`、`chrome-window-names`、`gws`、`claude`）をここにリンクする。
 - Herdr アプリの space とタブの分け方（space 1 つ = リポジトリ 1 つ）は `herdr/readme.md` にまとめている。
 - Herdr アプリの色は VS Code の Dark Modern（`workbench.colorTheme`）に合わせている。

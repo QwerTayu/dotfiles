@@ -55,11 +55,18 @@ link herdr-app/mods/md-preview/mermaid-png.sh .config/herdr-app/mods/md-preview/
 link herdr-app/mods/md-preview/highlight.mjs  .config/herdr-app/mods/md-preview/highlight.mjs
 # link.js（.md のパスを Cmd+クリックで開く）は、リンクにするとアプリが「mod のフォルダの外」として読まないので、コピーする。書き換えたら setup.sh を実行し直す
 mkdir -p "$HOME/.config/herdr-app/mods/md-preview" && cp "$DOTFILES/herdr-app/mods/md-preview/link.js" "$HOME/.config/herdr-app/mods/md-preview/link.js" && echo "copy: md-preview/link.js"
-# 自作の mod: open-choice（ローカルのパスを Cmd+クリックしたとき、既定のアプリで開くか Finder で場所を開くかを選ぶ）。link.js は同じ理由でコピー
+# 自作の mod: open-choice（ローカルのパスを Cmd+クリックしたとき、既定のアプリで開くか Finder で場所を開くかを選ぶ。画像と PDF は、1 番に Herdr のビュワーで見るのが加わる）。link.js は同じ理由でコピー
 link herdr-app/mods/open-choice/main.js  .config/herdr-app/mods/open-choice/main.js
 link herdr-app/mods/open-choice/mod.json .config/herdr-app/mods/open-choice/mod.json
 cp "$DOTFILES/herdr-app/mods/open-choice/link.js" "$HOME/.config/herdr-app/mods/open-choice/link.js" && echo "copy: open-choice/link.js"
 link herdr-app/mdview.sh             .local/bin/mdview
+# 自作の mod: Image View・PDF View（画像と PDF を見る。PDF は mupdf-tools の mutool で 1 ページずつ PNG にする）。Cmd+クリックでは open-choice の 1 番から開く
+for m in image-view pdf-view; do
+  link herdr-app/mods/$m/main.js  .config/herdr-app/mods/$m/main.js
+  link herdr-app/mods/$m/mod.json .config/herdr-app/mods/$m/mod.json
+done
+link herdr-app/imgview.sh            .local/bin/imgview
+link herdr-app/pdfview.sh            .local/bin/pdfview
 link mise/config.toml                .config/mise/config.toml
 link ghostty/config.ghostty          .config/ghostty/config.ghostty
 link karabiner                       .config/karabiner   # フォルダごとリンクする（Karabiner はファイルを置き換えて保存するので、ファイルのリンクは切れる）
