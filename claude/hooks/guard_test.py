@@ -396,6 +396,133 @@ class Explain(unittest.TestCase):
         self.assertIn("issue 5 にコメントする", gh("gh issue comment -b 3 5"))
         self.assertIn("本文は標準入力", gh("gh pr comment 3 --body-file - <<'EOF'\nx\nEOF"))
 
+    def test_gh_api(self):
+        # gh api での PR・issue への書き込み（2026-12-04、PR #14 のレビューの指摘）。形は過去に打ったものから
+        import json
+        gh = lambda c: guard.explain_gh(c, self.tmp)  # noqa: E731
+        s = gh("gh api repos/a/b/pulls/39/comments/467/replies -f body='直しました。'")
+        self.assertIn("PR 39（a/b） に返信する", s)
+        self.assertIn("本文：「直しました。」", s)
+        Path(self.tmp, "r.json").write_text(json.dumps({"event": "APPROVE", "body": "よいです", "comments": [{}, {}]}))
+        s = gh("gh api -X POST repos/a/b/pulls/73/reviews --input r.json --jq .id")
+        self.assertIn("PR 73（a/b） にレビューを投稿する", s)
+        self.assertIn("承認。行へのコメント 2 件。本文：「よいです」", s)
+        self.assertIn("まだ読めない", gh("gh api -X POST repos/a/b/pulls/73/reviews --input none.json"))
+        self.assertIn("標準入力", gh("gh api repos/a/b/pulls/73/reviews --input - <<'EOF'\n{}\nEOF"))
+        self.assertIn("issue 52（a/b） にコメントする", gh("gh api --method=POST /repos/a/b/issues/52/comments -f body=x"))
+        self.assertIn("PR（a/b） のコメントを書き換える", gh("gh api -XPATCH repos/a/b/pulls/comments/46 -f body=x"))
+        self.assertIn("のコメントを消す", gh("gh api -X DELETE repos/a/b/pulls/comments/46"))
+        self.assertIn("PR 5（a/b） をマージする", gh("gh api -X PUT repos/a/b/pulls/5/merge"))
+        self.assertIn("PR $n（a/b） に返信する", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
+        self.assertIn("何回も動く", gh("for n in 1 2; do gh api repos/a/b/pulls/$n/comments/3/replies -F body=@x.md; done"))
+        self.assertIn("返信する", gh('reply() { gh api "repos/a/b/pulls/9/comments/$1/replies" -f body="$2"; }; reply 46 直した'))
+        self.assertIn("書き込む", gh("gh api graphql -f query='mutation { x }'"))
+        self.assertIn("書き込みかもしれない", gh("gh api graphql -F query=@q.graphql"))
+        self.assertIn("宛先を読み取れない", gh("gh api -X POST $URL -f body=x"))
+
+    def test_gh_api_substituted_var(self):
+        # 引用符のない $R に $( ) の結果が入っていても、宛先を途中で切らない
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        r = "R=$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+        self.assertIn("issue 3", gh(f"{r}; gh api repos/$R/issues/3/comments -f body=x"))
+        self.assertIn("マージする", gh(f"{r}\ngh api -X PUT repos/$R/pulls/3/merge"))
+        self.assertIn("返信する", gh("N=$(gh pr view --json number -q .number); gh api repos/a/b/pulls/$N/comments/5/replies -f body=x"))
+        self.assertIsNone(gh("N=$(echo 1:7 | cut -d: -f 2); gh api repos/a/b/pulls/$N/comments"))
+
+    def test_gh_api_joined_flags(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("本文：「x」", gh("gh api -if body=x repos/a/b/issues/3/comments"))
+        self.assertIn("のコメントを消す", gh("gh api -iX DELETE repos/a/b/issues/comments/3"))
+        self.assertIsNone(gh("gh api -i repos/a/b/issues/3/comments"))
+        self.assertIsNone(gh("gh api -iq .id repos/a/b/issues/3/comments"))
+
+    def test_gh_api_unclear_endpoint(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        for c in ("for p in issues/3 pulls/4; do gh api repos/a/b/$p/comments -f body=x; done", 'gh api "repos/a/b/$kind/3/comments" -f body=x',
+                  "echo x | xargs -I{} gh api -X DELETE {}", "echo x | xargs gh api -X DELETE", "gh api -X POST repos/$R/$kind/3/comments"):
+            self.assertIn("宛先を読み取れない", gh(c) or "", c)
+        for c in ("gh api -X PUT repos/a/b/branches/main/protection --input x", "gh api -X PUT repos/a/b/collaborators/$u -f permission=push",
+                  "gh api -X PATCH repos/$R -f x=y", "gh api -X PUT repos/$O/$N/branches/main/protection", "gh api -X POST user/repos -f name=x"):
+            self.assertIsNone(gh(c), c)
+
+    def test_gh_api_file_rewritten(self):
+        # 同じコマンドで書き直すファイルの、古い中身を出さない
+        import json
+        Path(self.tmp, "r.json").write_text(json.dumps({"event": "COMMENT", "body": "古い本文"}))
+        for c in ("echo '{}' > r.json && gh api repos/a/b/pulls/3/reviews --input r.json", "cat > r.json <<'EOF'\n{}\nEOF\ngh api repos/a/b/pulls/3/reviews --input r.json",
+                  "F=r.json; echo x > $F; gh api repos/a/b/pulls/3/reviews --input $F", "python3 -c 'open(\"r.json\",\"w\")'; gh api repos/a/b/pulls/3/reviews --input r.json"):
+            s = guard.explain_gh(c, self.tmp)
+            self.assertNotIn("古い本文", s, c)
+            self.assertIn("読んでいない", s, c)
+        self.assertIn("古い本文", guard.explain_gh(f'S={self.tmp}; gh api repos/a/b/pulls/3/reviews --input "$S/r.json"', "/"))
+
+    def test_gh_api_number_substituted(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("マージする", gh("gh api -X PUT repos/a/b/pulls/$(gh pr view --json number -q .number)/merge"))
+        self.assertIn("マージする", gh('N=$(gh pr view --json number -q .number); gh api -X PUT "repos/a/b/pulls/$N/merge"'))
+        self.assertIn("マージする", gh("gh api -X PUT repos/a/b/pulls/${a[0]}/merge"))
+        self.assertNotIn("作る", gh("gh api repos/a/b/issues/$(cat n)/labels -f 'labels[]=bug'"))
+
+    def test_gh_api_acts(self):
+        # ラベルを外すだけの操作を「issue を消す」と言わない。知らない宛先は、そのまま出す
+        for c, w in (("-X DELETE repos/a/b/issues/3/labels/bug", "issue 3（a/b） のラベルを外す"), ("-X DELETE repos/a/b/pulls/3/requested_reviewers", "のレビューの依頼を取り消す"),
+                     ("-X DELETE repos/a/b/issues/comments/5/reactions/9", "のリアクションを外す"), ("-X POST repos/a/b/pulls/3/requested_reviewers", "のレビューを頼む"),
+                     ("-X PUT repos/a/b/pulls/3/update-branch", "に base を取り込む"), ("-X PUT repos/a/b/issues/3/lock", "をロックする"),
+                     ("-X PUT repos/a/b/pulls/3/reviews/5/dismissals", "のレビューを取り消す"), ("-X POST repos/a/b/pulls/3/reviews/5/events", "のレビューを確定して送る"),
+                     ("-X POST repos/a/b/issues/3/sub_issues", "の sub_issues に POST を送る"), ("-X POST repos/a/b/issues", "issue（a/b） を作る"),
+                     ("-X PATCH repos/a/b/pulls/3", "PR 3（a/b） を書き換える")):
+            self.assertIn(w, guard.explain_gh("gh api " + c, "/"), c)
+
+    def test_gh_api_mention(self):
+        # @ で始まる値をファイルとして読むのは -F だけ
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("本文：「@alice ありがとう」", gh("gh api repos/a/b/issues/3/comments -f body='@alice ありがとう'"))
+        self.assertIn("本文はファイル x.md", gh("gh api repos/a/b/issues/3/comments -F body=@x.md"))
+        self.assertIn("本文は標準入力", gh("gh api repos/a/b/issues/3/comments --field body=@- < x.md"))
+
+    def test_gh_api_loose(self):
+        # 読み取れない・中身の分からないコマンドの中の gh api
+        ask = lambda c: guard.decide({"tool_name": "Bash", "tool_input": {"command": c, "description": "x"}, "cwd": "/"})  # noqa: E731
+        for c in ("gh api -XPOST repos/a/b/pulls/3/reviews 'a", "echo 'gh api -XDELETE repos/a/b/pulls/comments/3' | bash",
+                  "echo 'gh api \\\n repos/a/b/issues/3/comments \\\n -fbody=x' | bash", "echo 'gh api graphql -f query=\"mutation{x}\"' | bash"):
+            self.assertEqual((ask(c) or ("-",))[0], "ask", c)
+        for c in ("cat f | bash; gh api repos/a/b/pulls/3/comments | grep -F x", "cat f | bash; gh api repos/a/b/pulls/3 && rm -f /tmp/x"):
+            self.assertIsNone(ask(c), c)
+
+    def test_gh_api_graphql_fields(self):
+        s = guard.explain_gh("gh api graphql -f query='mutation($t:ID!,$body:String!){ add(id:$t) }' -f t=PRRT_1 -f body='大事な本文'", "/")
+        self.assertIn("t: PRRT_1", s)
+        self.assertIn("body: 大事な本文", s)
+
+    def test_gh_api_state(self):
+        self.assertIn("。閉じる", guard.explain_gh("gh api -X PATCH repos/a/b/issues/3 -f state=closed", "/"))
+        self.assertIn("。開き直す", guard.explain_gh("gh api -X PATCH repos/a/b/issues/3 -f state=open", "/"))
+        self.assertIn("方法は squash", guard.explain_gh("gh api -X PUT repos/a/b/pulls/3/merge -f merge_method=squash", "/"))
+
+    def test_gh_api_title_and_body(self):
+        self.assertIn("。題：「T」。本文：「B」", guard.explain_gh("gh api repos/a/b/issues -f title=T -f body=B", "/"))
+
+    def test_gh_api_file_shapes(self):
+        # 読めたファイルを「まだ読めない」と言わない
+        for name, text in (("arr.json", '["bug"]'), ("empty.json", "{}"), ("bad.json", "{")):
+            Path(self.tmp, name).write_text(text)
+        gh = lambda f: guard.explain_gh(f"gh api repos/a/b/issues/3/labels --input {f}", self.tmp)  # noqa: E731
+        self.assertIn('中身：["bug"]', gh("arr.json"))
+        self.assertIn("中身：{}", gh("empty.json"))
+        self.assertIn("まだ読めない", gh("bad.json"))
+
+    def test_gh_api_graphql_url(self):
+        self.assertIn("書き込む", guard.explain_gh("gh api https://api.github.com/graphql -f query='mutation{x}'", "/"))
+        self.assertIsNone(guard.explain_gh("gh api https://api.github.com/graphql -f query='query{x}'", "/"))
+
+    def test_gh_api_read_ok(self):
+        for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
+                  "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
+                  "echo 'gh api -X POST repos/a/b/pulls/3/reviews'"):
+            self.assertIsNone(guard.decide({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}), c)
+        self.assertTrue(guard.looks_outward("gh api -X POST repos/a/b/pulls/3/reviews 'a"))
+        self.assertFalse(guard.looks_outward("gh api repos/a/b/pulls/3/reviews 'a"))
+
     def test_mcp(self):
         # R8：引数名をツールごとに当てにせず、渡されたものを全部出す（宛先などを先に）
         r = guard.decide({"tool_name": "mcp__slack-tmllab__slack_send_message",
