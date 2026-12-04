@@ -199,3 +199,16 @@ test("大きなページと同じ組のふつうのページは、200 dpi のま
   assert.equal(v.pngs.filter(Boolean).length, 4);
   assert.ok(Math.abs(v.sizes[2].w - 2384) < 2 && Math.abs(v.sizes[0].w - 595) < 2, JSON.stringify(v.sizes));
 });
+
+test("JPEG にしても 16MiB を超えるページは、縦横を縮めて収める", async () => {
+  const pdfs = { "/d/noise.pdf": a4(2) };
+  let jpgStats = 0;
+  // 2 ページ目の PNG は 20MB。JPEG にした直後も 18MB で、縮めたあとは 8MB
+  const bytesOf = (p) => (p.endsWith("/p-2.png") ? 20 * 1024 * 1024 : p.endsWith("/p-2.jpg") ? (jpgStats++ === 0 ? 18 : 8) * 1024 * 1024 : 1024 * 1024);
+  const { v } = await open("/d/noise.pdf", pdfs, { bytesOf });
+  const z = state.log.find((c) => isSips(c[0]) && c.includes("-Z"));
+  assert.ok(z, "JPEG を縮めていない");
+  assert.ok(z.some((a) => a.endsWith("/p-2.jpg")));
+  assert.match(v.pngs[1], /p-2\.jpg$/);
+  assert.equal(v.error, null);
+});

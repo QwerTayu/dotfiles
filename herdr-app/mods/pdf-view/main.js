@@ -213,20 +213,32 @@ export default class PdfView extends View {
           const names = [];
           for (let i = from; i < to; i++) names.push(`${out}/p-${i + 1}.png`);
           const size = await exec("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", ...names]);
+          const pxOf = {}; // PNG のパス -> 長い辺（px）
           // sips を待つ間に別の PDF に替わったら、前の PDF の大きさを this.sizes に書かない
           if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           for (const block of size.stdout.split(/\n(?=\/)/)) {
             const p = block.match(/^(\S.*)\n/)?.[1];
             const i = Number(p?.match(/\/p-(\d+)\.png$/)?.[1]) - 1;
             const w = Number(block.match(/pixelWidth: (\d+)/)?.[1]), h = Number(block.match(/pixelHeight: (\d+)/)?.[1]);
-            if (i >= from && i < to && w && h) this.sizes[i] = { w: (w * 72) / dpiOf[i], h: (h * 72) / dpiOf[i] };
+            if (i >= from && i < to && w && h) {
+              this.sizes[i] = { w: (w * 72) / dpiOf[i], h: (h * 72) / dpiOf[i] };
+              pxOf[`${out}/p-${i + 1}.png`] = Math.max(w, h);
+            }
           }
           // 16MiB を超えた PNG（写真やスキャンの多いページ）は、JPEG にして出す
           const st = await exec("/usr/bin/stat", ["-f", "%z %N", ...names]);
           const heavy = new Set(st.stdout.split("\n").filter((l) => Number(l.split(" ")[0]) > MAX_BYTES).map((l) => l.slice(l.indexOf(" ") + 1)));
+          // JPEG にしても収まらないページ（雑音のような画像）は、縦横を 3/4 ずつ縮めて収める
           for (const png of heavy) {
-            const j = await exec("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "90", png, "--out", png.replace(/\.png$/, ".jpg")], { timeout: 60000 });
-            if (j.code !== 0) throw new Error(j.stderr.trim() || "ページを JPEG にできませんでした");
+            const jpg = png.replace(/\.png$/, ".jpg");
+            let side = pxOf[png] ?? 0;
+            for (let k = 0; ; k++, side = Math.floor((side * 3) / 4)) {
+              const j = await exec("/usr/bin/sips", [...(k && side ? ["-Z", String(side)] : []), "-s", "format", "jpeg", "-s", "formatOptions", "90", png, "--out", jpg], { timeout: 60000 });
+              if (j.code !== 0) throw new Error(j.stderr.trim() || "ページを JPEG にできませんでした");
+              const b = Number((await exec("/usr/bin/stat", ["-f", "%z %N", jpg])).stdout.split(" ")[0]);
+              if (b <= MAX_BYTES) break;
+              if (k >= 6 || side < 64) throw new Error("ページを表示できる大きさ（16MB）まで小さくできませんでした");
+            }
           }
           if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
           for (let i = from; i < to; i++) this.pngs[i] = `${rel}/p-${i + 1}.${heavy.has(`${out}/p-${i + 1}.png`) ? "jpg" : "png"}`;
