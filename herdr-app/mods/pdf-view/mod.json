@@ -12,11 +12,5 @@
       },
       "words": "pdf document paper viewer"
     }
-  ],
-  "link_handlers": [
-    {
-      "kind": "file",
-      "pattern": "(?i)\\.pdf$"
-    }
   ]
 }

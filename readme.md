@@ -52,7 +52,7 @@ dotfiles/
 │   ├── mods/spaces-qt/     → ~/.config/herdr-app/mods/spaces-qt/（同梱の spaces を複製し、アバターの色と文字を名前で決める）
 │   ├── mods/md-preview/    → ~/.config/herdr-app/mods/md-preview/（Markdown を整形して出す。Marp は 1 枚ずつめくる・縦に並べるを切り替え）
 │   ├── mdview.sh           → ~/.local/bin/mdview（Markdown Preview を今のペインの右に開く）
-│   ├── mods/open-choice/   → ~/.config/herdr-app/mods/open-choice/（ローカルのパスを Cmd+クリックで、既定のアプリか Finder かを選ぶ）
+│   ├── mods/open-choice/   → ~/.config/herdr-app/mods/open-choice/（ローカルのパスを Cmd+クリックで、開き方を選ぶ。画像と PDF は Herdr のビュワーも選べる）
 │   ├── mods/image-view/    → ~/.config/herdr-app/mods/image-view/（画像を見る。拡大・縮小と、同じフォルダの前後の画像へのめくり）
 │   ├── mods/pdf-view/      → ~/.config/herdr-app/mods/pdf-view/（PDF を 1 ページずつ PNG にして見る。縦に並べる・1 ページずつを切り替え）
 │   ├── imgview.sh          → ~/.local/bin/imgview（Image View を今のペインの右に開く）
@@ -410,8 +410,8 @@ git push
 - Markdown を整形して見たいときは、別のペインで `glow ファイル.md`。
   Herdr アプリの中では、`mdview ファイル.md` で右のペインに整形して開く（コマンドパレットの「Markdown Preview」でも開ける）。
   ターミナルに出た `.md` のパスを Cmd を押しながらクリックすると、ダイアログで開く（`link.js`。リンクにすると読まれないので `setup.sh` がコピーする）。
-  画像と PDF のパスは、Cmd を押しながらクリックすると、Image View・PDF View のダイアログで開く（下の項目）。
-  ほかのローカルのパス（`.html`・フォルダなど）は、Cmd を押しながらクリックすると、既定のアプリで開くか Finder で場所を開くかを選ぶダイアログが出る（mod の `open-choice`）。
+  ほかのローカルのパス（`.html`・画像・PDF・フォルダなど）は、Cmd を押しながらクリックすると、既定のアプリで開くか Finder で場所を開くかを選ぶダイアログが出る（mod の `open-choice`）。
+  画像と PDF のときは、1 番に「View in Herdr」（Image View・PDF View のダイアログで開く。下の項目）が加わって 3 択になる。Enter か数字のキーで選べる。
   URL は、mac の普通の開き方（既定のブラウザ）で開く。
   Marp のスライド（frontmatter に `marp: true`）は、mise の marp-cli で 1 枚ずつ PNG にして見せる。「Slides」で 1 枚ずつ（←→ でめくる）、
   「Scroll」で縦に並べる。保存すると表示も更新される。PNG は `~/.config/herdr-app/cache/md-preview/` に作り、ペインを閉じると消す（残ったものは 1 日たつと消す）。
@@ -425,7 +425,7 @@ git push
   Marp のスライドの中の Mermaid は、まだ図にならない。
   Herdr アプリの外では、VS Code の拡張機能（`marp-team.marp-vscode`）か、`marp --preview` で見る。
 - 画像と PDF は、Herdr アプリの中で `imgview ファイル`・`pdfview ファイル` で右のペインに開く（コマンドパレットの「Image View」「PDF View」、
-  ターミナルのパスの Cmd+クリックでも開ける）。layout の `link_handlers` で `open-choice` より前に置いている（`open-choice` はどのパスでも引き受けるため）。
+  ターミナルのパスを Cmd+クリックして出る `open-choice` の 1 番でも開ける）。
   Image View は、ペインに収めて出し、`+` `-` と Cmd+ホイールで拡大・縮小、`0` で収める、`1` で等倍、←→ で同じフォルダの前後の画像に移る。
   PNG・JPEG・GIF・WebP・SVG はそのまま、HEIC・TIFF・AVIF・BMP・ICO は `sips` で PNG にして出す。
   PDF View は、mupdf-tools（Brewfile）の `mutool draw` で 200 dpi の PNG にして出す（8 ページずつ描き、描けたぶんから出す）。

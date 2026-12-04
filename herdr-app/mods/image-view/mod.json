@@ -12,11 +12,5 @@
       },
       "words": "image picture photo png jpg viewer"
     }
-  ],
-  "link_handlers": [
-    {
-      "kind": "file",
-      "pattern": "(?i)\\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$"
-    }
   ]
 }
