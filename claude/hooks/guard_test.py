@@ -215,6 +215,9 @@ class Rm(unittest.TestCase):
         seen = []
         self.assertIsNotNone(guard.check_branch("cd /tmp/no-such-dir-x; git switch -c a", "/r", main_checkout=lambda p: seen.append(p) or True))
         self.assertEqual(seen, ["/r"])
+        # 一時の場所に clone して cd する流れでは止めない
+        self.assertIsNone(guard.check_branch("rm -rf /tmp/gx; mkdir -p /tmp/gx && cd /tmp/gx && git init -q o && git clone -q o work && cd work && "
+                                             "git switch -c a; echo; git switch -c b", "/r", main_checkout=lambda p: True))
 
     def test_xargs_and_find(self):
         self.assertIn("標準入力から来る", self.bash("echo /Users/x/y | xargs rm -r")[1])

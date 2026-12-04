@@ -46,6 +46,7 @@ class Cmd:
         self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
         self.name = os.path.basename(words[0])
         self.xargs = False  # xargs から動く：引数は標準入力から来る
+        self.there = False  # cwd が今あるか、同じコマンドの中で作る
 
 
 def arith_end(s: str, k: int) -> int | None:
@@ -534,6 +535,7 @@ class Shell:
         raw = [w for w, _ in words]
         texts = unwrap(list(raw), env)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
+        c.there = self.exists(self.cwd)
         c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
         if texts[0] in self.root.funcs and texts[0] not in self.calls:
             self.root.called.add(texts[0])
@@ -862,8 +864,10 @@ def check_branch(cmd: str, cwd: str, main_checkout=is_main_checkout) -> str | No
     for c in commands(cmd, cwd, "git"):
         path, sub, args, _ = git_parts(c)
         new = {"switch": ("-c", "-C", "--create", "--force-create"), "checkout": ("-b", "-B")}.get(sub, ())
-        # 一時の場所に作った試しのリポジトリでは、ふつうに切ってよい（2026-12-04）
-        if any(a in new for a in args) and not (in_temp(path) and git_sure(c)) and main_checkout(path if git_sure(c) else cwd):
+        # 一時の場所に作った試しのリポジトリでは、ふつうに切ってよい（2026-12-04）。
+        # 行き先があれば、手前の clone などが失敗することまでは考えない（聞くのではなく止めるので、誤って止めるほうが困る）
+        sure = git_sure(c) or c.there
+        if any(a in new for a in args) and not (in_temp(path) and sure) and main_checkout(path if sure else cwd):
             return ("main のチェックアウトでブランチを切らない。"
                     "git worktree add ~/.herdr/worktrees/<repo>/<branch> -b <branch> origin/main で worktree を切り、"
                     "herdr-app do space.new で space にする（CLAUDE.md）。")
