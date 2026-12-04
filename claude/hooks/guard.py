@@ -1266,7 +1266,8 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
     if end.strip("/") == "graphql":
         query = fields.get("query", "")
         if "mutation" in query:
-            return f"GitHub の API（graphql）で書き込む：{preview(query)}"
+            return f"GitHub の API（graphql）で書き込む：{preview(query)}" + "".join(
+                f"\n    {k}: {preview(v)}" for k, v in fields.items() if k != "query")
         if file or isinstance(query, FromFile) or query.startswith(("$", "__HEREDOC__")):
             return "GitHub の API（graphql）を呼ぶ（中身を読み取れないので、書き込みかもしれない）"
         return None

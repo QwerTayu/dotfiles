@@ -489,6 +489,11 @@ class Explain(unittest.TestCase):
         for c in ("cat f | bash; gh api repos/a/b/pulls/3/comments | grep -F x", "cat f | bash; gh api repos/a/b/pulls/3 && rm -f /tmp/x"):
             self.assertIsNone(ask(c), c)
 
+    def test_gh_api_graphql_fields(self):
+        s = guard.explain_gh("gh api graphql -f query='mutation($t:ID!,$body:String!){ add(id:$t) }' -f t=PRRT_1 -f body='大事な本文'", "/")
+        self.assertIn("t: PRRT_1", s)
+        self.assertIn("body: 大事な本文", s)
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
