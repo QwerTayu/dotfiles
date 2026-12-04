@@ -560,6 +560,12 @@ def git_parts(c: Cmd) -> tuple[str, str, list[str], list[str]]:
     return path, w[i] if i < len(w) else "", w[i + 1:], opts
 
 
+def git_sure(c: Cmd) -> bool:
+    """git が動くフォルダが確かか。cd が確かでも、-C で絶対パスを渡しても確か。"""
+    opts = git_parts(c)[3]
+    return c.sure or ("-C" in opts and os.path.isabs(opts[opts.index("-C") + 1]))
+
+
 # 一時の場所：消しても、送っても、外には出ない。最後はレビュー役の worktree
 TEMP = [r"^(?:/private)?/tmp(?:/|$)", r"^(?:/private)?/var/folders/", r"/scratchpad(?:/|$)",
         r"/\.claude/worktrees/agent-[^/]+(?:/|$)"]
@@ -713,7 +719,7 @@ def check_branch(cmd: str, cwd: str, main_checkout=is_main_checkout) -> str | No
         path, sub, args, _ = git_parts(c)
         new = {"switch": ("-c", "-C", "--create", "--force-create"), "checkout": ("-b", "-B")}.get(sub, ())
         # 一時の場所に作った試しのリポジトリでは、ふつうに切ってよい（2026-12-04）
-        if any(a in new for a in args) and not in_temp(path) and main_checkout(path):
+        if any(a in new for a in args) and not (in_temp(path) and git_sure(c)) and main_checkout(path if git_sure(c) else cwd):
             return ("main のチェックアウトでブランチを切らない。"
                     "git worktree add ~/.herdr/worktrees/<repo>/<branch> -b <branch> origin/main で worktree を切り、"
                     "herdr-app do space.new で space にする（CLAUDE.md）。")
@@ -780,6 +786,8 @@ def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
             p = os.path.normpath(os.path.join(c.cwd, a))
             if "$" in p:
                 out.append((a, "変数の中身が読めない"))
+            elif in_temp(p) and not c.sure and not os.path.isabs(a) and not in_temp(os.path.join(cwd, a)):
+                out.append((p, f"cd が失敗・省略されると、{os.path.normpath(os.path.join(cwd, a))} を消す"))
             elif not in_temp(p):
                 out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
     return out
@@ -876,7 +884,7 @@ def stays_in_temp(sh: Shell, c: Cmd) -> bool:
         return False
     if any(o != "-C" and opts[k - 1:k] != ["-C"] and o != "--no-pager" for k, o in enumerate(opts)):
         return False  # -c や --git-dir で、送り先が変わりうる
-    if not c.sure and not ("-C" in opts and os.path.isabs(opts[opts.index("-C") + 1])):
+    if not git_sure(c):
         return False  # cd が失敗すると、元のフォルダのリポジトリから送る
     pos, _ = push_args(args)
     remote = pos[0] if pos else None

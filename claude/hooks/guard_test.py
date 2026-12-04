@@ -205,6 +205,17 @@ class Rm(unittest.TestCase):
         self.assertEqual(r[0], "ask")
         self.assertIn("変数の中身が読めない", r[1])
 
+    def test_cd_may_fail(self):
+        # cd が失敗すると、今いるフォルダの同じ名前のものを消す。ブランチも、今いるリポジトリで切る
+        r = self.bash("cd /tmp/no-such-dir-x; rm -r build")
+        self.assertIn("/Users/me/build を消す", r[1])
+        self.assertIsNone(self.bash("cd /tmp && rm -r build"))
+        self.assertIsNone(self.bash("cd /tmp/no-such-dir-x && rm -r build"))
+        self.assertIsNone(self.bash("cd /tmp/no-such-dir-x; rm -r /tmp/y"))
+        seen = []
+        self.assertIsNotNone(guard.check_branch("cd /tmp/no-such-dir-x; git switch -c a", "/r", main_checkout=lambda p: seen.append(p) or True))
+        self.assertEqual(seen, ["/r"])
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 
