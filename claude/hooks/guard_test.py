@@ -216,6 +216,16 @@ class Rm(unittest.TestCase):
         self.assertIsNotNone(guard.check_branch("cd /tmp/no-such-dir-x; git switch -c a", "/r", main_checkout=lambda p: seen.append(p) or True))
         self.assertEqual(seen, ["/r"])
 
+    def test_xargs_and_find(self):
+        self.assertIn("標準入力から来る", self.bash("echo /Users/x/y | xargs rm -r")[1])
+        self.assertIn("標準入力から来る", self.bash("ls | xargs -I{} rm -r {}")[1])
+        self.assertIn("消すもの：/Users/x/…", self.bash("find /Users/x -name a -exec rm -rf {} +")[1])
+        self.assertIn("/Users/me/…", self.bash("find . -exec rm {} \\;")[1])
+        self.assertIsNone(self.bash("find /tmp/x -name a -exec rm -rf {} +"))
+        self.assertIsNone(self.bash("find . -name a -exec grep x {} +"))
+        self.assertIsNone(self.bash("docker volume ls -q | xargs docker volume rm"))
+        self.assertIn("push する", self.bash("find . -maxdepth 1 -exec git -C {} push \\;")[1])
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 

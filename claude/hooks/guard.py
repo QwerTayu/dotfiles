@@ -45,6 +45,7 @@ class Cmd:
     def __init__(self, words, env, cwd, sure, loop):
         self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
         self.name = os.path.basename(words[0])
+        self.xargs = False  # xargs から動く：引数は標準入力から来る
 
 
 def arith_end(s: str, k: int) -> int | None:
@@ -530,8 +531,10 @@ class Shell:
             for name in names:
                 self.assign(name, env[name])
             return
-        texts = unwrap([w for w, _ in words], env)
+        raw = [w for w, _ in words]
+        texts = unwrap(list(raw), env)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
+        c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
         if texts[0] in self.root.funcs and texts[0] not in self.calls:
             self.root.called.add(texts[0])
             f = Shell(self.root.funcs[texts[0]], self.cwd, self)
@@ -580,6 +583,19 @@ class Shell:
                 self.nested(holder["here"])
             elif holder["shell"] and self.link in ("|", "|&"):
                 r.opaque = True
+        elif c.name == "find":
+            k = next((n for n, a in enumerate(args) if a[:1] in ("-", "(", "!") and a not in ("-H", "-L", "-P")), len(args))
+            dirs = [a for a in args[:k] if not a.startswith("-")] or ["."]
+            while k < len(args):
+                if args[k] not in ("-exec", "-execdir", "-ok", "-okdir"):
+                    k += 1
+                    continue
+                end = next((n for n in range(k + 1, len(args)) if args[n] == ";" or (args[n] == "+" and args[n - 1] == "{}")), len(args))
+                for d in dirs:  # {} は、探すフォルダの中のどれか
+                    inner = [(a.replace("{}", os.path.join(d, "…")), 0) for a in args[k + 1:end]]
+                    if inner:
+                        self.simple(inner, {})
+                k = end + 1
         elif c.name == "trap":
             if args and args[0] not in ("", "-", "-p", "-l"):
                 self.nested(args[0])
@@ -910,7 +926,9 @@ def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
     """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものは入れない。"""
     out = []
     for c in commands(cmd, cwd, "rm"):
-        for a in positional(c.words[1:]):
+        if c.xargs:
+            out.append(("xargs で渡すもの", "標準入力から来るので読めない"))
+        for a in [a for a in positional(c.words[1:]) if not (c.xargs and "{}" in a)]:
             p = os.path.normpath(os.path.join(c.cwd, a))
             if "$" in p:
                 out.append((a, "変数の中身が読めない"))
