@@ -1211,6 +1211,7 @@ def api_parts(c: Cmd) -> tuple[str, str, dict, str | None] | None:
     if gh_parts(c)[0][:1] != ["api"]:
         return None
     args, method, fields, file, i = c.words[c.words.index("api") + 1:], None, {}, None, 0
+    args = [p for a in args for p in ([("-" + a.lstrip("-i"))] if re.match(r"-i+[XfFHqtp]", a) else [a])]  # -iX DELETE：-i は値を取らない
     ends = positional(args, "XfFHqtp", API_LONG)
     while i < len(args):
         m = re.fullmatch(r"(?:(-[XfF])|(--(?:method|raw-field|field|input))(?==|$))=?(.*)", args[i], re.S)

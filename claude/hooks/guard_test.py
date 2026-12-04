@@ -429,6 +429,13 @@ class Explain(unittest.TestCase):
         self.assertIn("返信する", gh("N=$(gh pr view --json number -q .number); gh api repos/a/b/pulls/$N/comments/5/replies -f body=x"))
         self.assertIsNone(gh("N=$(echo 1:7 | cut -d: -f 2); gh api repos/a/b/pulls/$N/comments"))
 
+    def test_gh_api_joined_flags(self):
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("本文：「x」", gh("gh api -if body=x repos/a/b/issues/3/comments"))
+        self.assertIn("のコメント を消す", gh("gh api -iX DELETE repos/a/b/issues/comments/3"))
+        self.assertIsNone(gh("gh api -i repos/a/b/issues/3/comments"))
+        self.assertIsNone(gh("gh api -iq .id repos/a/b/issues/3/comments"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
