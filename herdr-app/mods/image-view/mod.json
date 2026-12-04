@@ -1,0 +1,22 @@
+{
+  "place": "none",
+  "title": "Image View",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Image View",
+      "command": "tab.new",
+      "args": {
+        "mod": "image-view",
+        "name": "Image"
+      },
+      "words": "image picture photo png jpg viewer"
+    }
+  ],
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "(?i)\\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$"
+    }
+  ]
+}
