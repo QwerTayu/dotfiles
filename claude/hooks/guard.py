@@ -1305,7 +1305,9 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
         text += f"。{API_EVENTS.get(data['event'], data['event'])}"
     if isinstance(data.get("comments"), list):
         text += f"。行へのコメント {len(data['comments'])} 件"
-    body = data.get("title") or data.get("body")
+    if isinstance(data.get("title"), str) and data["title"]:
+        text += f"。題：「{preview(data['title'])}」"
+    body = data.get("body")
     if isinstance(body, str) and body:
         text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else "。本文は標準入力（読み取らない）" if isinstance(body, FromFile) and body == "-"
                  else f"。本文はファイル {body}" if isinstance(body, FromFile) else f"。本文：「{preview(body)}」")

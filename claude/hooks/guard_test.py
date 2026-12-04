@@ -499,6 +499,9 @@ class Explain(unittest.TestCase):
         self.assertIn("。開き直す", guard.explain_gh("gh api -X PATCH repos/a/b/issues/3 -f state=open", "/"))
         self.assertIn("方法は squash", guard.explain_gh("gh api -X PUT repos/a/b/pulls/3/merge -f merge_method=squash", "/"))
 
+    def test_gh_api_title_and_body(self):
+        self.assertIn("。題：「T」。本文：「B」", guard.explain_gh("gh api repos/a/b/issues -f title=T -f body=B", "/"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
