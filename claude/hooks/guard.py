@@ -1297,6 +1297,10 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
     else:  # 知らない宛先は、言い切らずにそのまま出す
         act = f"の {'/'.join(words)} に {method} を送る" if words else f"に {method} を送る"
     text = f"{what} {act}（gh api の {method} {preview(end, 90)}。相手に通知が飛ぶことがある）"
+    if col == 2 and not words and data.get("state") in ("closed", "open"):
+        text += "。" + {"closed": "閉じる", "open": "開き直す"}[data["state"]]
+    if isinstance(data.get("merge_method"), str):
+        text += f"。方法は {data['merge_method']}"
     if isinstance(data.get("event"), str):
         text += f"。{API_EVENTS.get(data['event'], data['event'])}"
     if isinstance(data.get("comments"), list):
