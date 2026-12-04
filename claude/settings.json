@@ -110,7 +110,17 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit",
         "hooks": [
           {
             "type": "command",
@@ -123,7 +133,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py"
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/guard.py",
+            "onFailure": "block"
           }
         ]
       }

@@ -517,6 +517,13 @@ class AskOnly(unittest.TestCase):
         r = guard.decide({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/x && ls", "description": "x"}, "cwd": "/"})
         self.assertNotIn("\u3000", r[1])
 
+    def test_settings_blocks_on_failure(self):
+        # 構文エラーなどでフックが動かないとき、Bash と送信は止める。Write・Edit は、guard.py を直せるように通す
+        import json
+        cfg = json.loads((Path(__file__).resolve().parent.parent / "settings.json").read_text())
+        got = {m["matcher"].split("__")[0]: m["hooks"][0].get("onFailure") for m in cfg["hooks"]["PreToolUse"] if "guard.py" in m["hooks"][0]["command"]}
+        self.assertEqual(got, {"Bash": "block", "Write|Edit": None, "mcp": "block"})
+
     def test_settings_has_no_ask_for_guarded(self):
         import json
         cfg = json.loads((Path(__file__).resolve().parent.parent / "settings.json").read_text())

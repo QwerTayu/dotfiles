@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse フック：文章の決まり（CLAUDE.md・mistakes.md）のうち、コマンドの形で見分けられるものを、打つ前に止める。
 
-settings.json の PreToolUse（matcher: Bash|Write|Edit）から呼ぶ。入力は標準入力の JSON。
+settings.json の PreToolUse（Bash、Write|Edit、送信系の MCP）から呼ぶ。入力は標準入力の JSON。
 当たったら permissionDecision を deny（止める）か ask（ユーザーに聞く）にして、理由を返す。
 当たらなければ何も出さない（ふつうの権限の判断に任せる）。
 
