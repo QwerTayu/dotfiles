@@ -1278,14 +1278,15 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
         return f"GitHub の API で書き込む：{method} {end}（宛先を読み取れない）"
     repo, kind, num, rest = m.groups()
     what = {"pulls": "PR", "issues": "issue"}[kind] + (f" {num}" if num else "") + (f"（{repo}）" if repo else "")
-    data = dict(fields)
+    data, raw = dict(fields), None
     # 同じコマンドの中で書くファイルは、いま読むと書き直す前の中身になる
     fresh = bool(file) and (os.path.normpath(os.path.join(c.cwd, file)) in written or cmd.count(os.path.basename(file)) > 1)
     if file and file != "-" and "$" not in file and not fresh:
         try:
             with open(os.path.join(c.cwd, file), encoding="utf-8") as f:
-                data.update(json.load(f))
-        except (OSError, ValueError, TypeError):
+                raw = json.load(f)
+            data.update(raw if isinstance(raw, dict) else {})
+        except (OSError, ValueError):
             pass
     words = [w for w in re.sub(r"\$\(.*?\)(?=/|$)", "$x", rest.split("?")[0], flags=re.S).split("/") if w]
     key = next((w for w in reversed(words) if w in API_ACTS), None)
@@ -1311,7 +1312,9 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
     if isinstance(body, str) and body:
         text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else "。本文は標準入力（読み取らない）" if isinstance(body, FromFile) and body == "-"
                  else f"。本文はファイル {body}" if isinstance(body, FromFile) else f"。本文：「{preview(body)}」")
-    elif file and len(data) == len(fields):
+    elif raw is not None and not any(k in data for k in ("title", "event", "comments")):
+        text += f"。中身：{preview(json.dumps(raw, ensure_ascii=False))}"
+    elif file and raw is None:
         text += "。中身は標準入力（読み取らない）" if file == "-" else f"。中身はファイル {file}（{'このコマンドの中でも使うので、読んでいない' if fresh else 'まだ読めない'}）"
     return text
 

@@ -502,6 +502,15 @@ class Explain(unittest.TestCase):
     def test_gh_api_title_and_body(self):
         self.assertIn("。題：「T」。本文：「B」", guard.explain_gh("gh api repos/a/b/issues -f title=T -f body=B", "/"))
 
+    def test_gh_api_file_shapes(self):
+        # 読めたファイルを「まだ読めない」と言わない
+        for name, text in (("arr.json", '["bug"]'), ("empty.json", "{}"), ("bad.json", "{")):
+            Path(self.tmp, name).write_text(text)
+        gh = lambda f: guard.explain_gh(f"gh api repos/a/b/issues/3/labels --input {f}", self.tmp)  # noqa: E731
+        self.assertIn('中身：["bug"]', gh("arr.json"))
+        self.assertIn("中身：{}", gh("empty.json"))
+        self.assertIn("まだ読めない", gh("bad.json"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
