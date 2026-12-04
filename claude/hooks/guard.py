@@ -1097,6 +1097,13 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
                              f"このままだと失敗するか、push.autoSetupRemote があれば同じ名前の新しいブランチになる）{note}")
                 continue
             dst = re.sub("^refs/heads/", "", merge)
+            default = git_out(path, "config", "push.default") or "simple"
+            if default == "current" or (default == "simple" and remote not in (None, up_remote)):
+                dst = current
+            elif default == "simple" and dst != current:
+                parts.append(f"{repo} の {current} を push しようとする（upstream が {up_remote}/{dst} で、ブランチの名前と違うので、"
+                             f"このままだと失敗して何も送らない。送るなら git push origin HEAD）{note}")
+                continue
             remote, specs = remote or up_remote, [f"{current}:{dst}"]
         for spec in specs:
             plus = "。強制 push（リモートの履歴を書き換える）" if spec.startswith("+") and not force else ""

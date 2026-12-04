@@ -343,6 +343,17 @@ class Explain(unittest.TestCase):
         self.r("git", "switch", "-q", "main")
         self.assertIn("my/hub/main へ）。コミット 2 件", self.push("git push"))
 
+    def test_push_upstream_name_differs(self):
+        # git worktree add -b feat origin/main で切ったブランチの git push は、main へは送らず失敗する
+        self.r("git", "switch", "-q", "-c", "feat", "--track", "origin/main")
+        s = self.push("git push")
+        self.assertIn("失敗して何も送らない", s)
+        self.assertIn("origin/feat へ。新しいブランチ", self.push("git push origin HEAD"))
+        self.r("git", "config", "push.default", "upstream")
+        self.assertIn("feat を push する（origin/main へ）", self.push("git push"))
+        self.r("git", "config", "push.default", "current")
+        self.assertIn("origin/feat へ。新しいブランチ", self.push("git push"))
+
     def test_push_tags(self):
         # R9：タグの push はタグと出す
         self.assertIn("タグを全部", self.push("git push --tags"))
