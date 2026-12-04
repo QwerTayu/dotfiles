@@ -7,7 +7,8 @@ import { v_flex, h_flex } from "gpui-base";
 import { props, exec, theme, closeOverlay, openOverlay } from "herdr";
 
 const basename = (p) => p.replace(/\/+$/, "").split("/").pop() || p;
-// Herdr のビュワーで見られるファイル（拡張子 -> mod と、選択肢に出す名前）
+// Herdr のビュワーで見られるファイル（拡張子 -> mod と、選択肢に出す名前）。
+// 画像の拡張子は image-view の IMAGE_EXT と同じにする（mod どうしは import できない）。変えるときは両方直す（tests/open-choice.test.mjs が比べる）
 const VIEWERS = [
   { ext: /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i, mod: "image-view", name: "Image View" },
   { ext: /\.pdf$/i, mod: "pdf-view", name: "PDF View" },

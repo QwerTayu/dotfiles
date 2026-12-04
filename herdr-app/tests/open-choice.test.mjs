@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state, reset } from "herdr";
 import { ok, tick, makeCx } from "./helpers.mjs";
+import { readFileSync } from "node:fs";
 import OpenChoice from "../mods/open-choice/main.js";
 
 function dialog(path) {
@@ -48,4 +49,12 @@ test("ほかのファイルは今までどおり 2 択で、3 番はない", asy
   v.choose(1, cx);
   await tick();
   assert.deepEqual(state.log[0], ["/usr/bin/open", "/d/notes.txt"]);
+});
+
+test("画像の拡張子の一覧が、image-view と同じ", () => {
+  const src = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const exts = (re) => re.match(/\\.\(([^)]*)\)\$/)[1].split("|").sort();
+  const image = src("../mods/image-view/main.js").match(/const IMAGE_EXT = (\/.*\/i);/)[1];
+  const choice = src("../mods/open-choice/main.js").match(/ext: (\/.*\/i), mod: "image-view"/)[1];
+  assert.deepEqual(exts(choice), exts(image));
 });

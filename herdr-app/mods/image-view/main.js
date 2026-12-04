@@ -14,6 +14,7 @@ import { props, readTextFile, watchFolder, pickFiles, exec, home, appHome, theme
 const CACHE_REL = "cache/image-view";
 // そのまま描ける形式。ほか（HEIC・TIFF・AVIF・BMP・ICO）は sips で PNG にしてから描く
 const NATIVE = /\.(png|jpe?g|gif|webp|svg)$/i;
+// 開ける画像の拡張子。open-choice の VIEWERS にも同じ一覧がある（mod どうしは import できない）。変えるときは両方直す（tests/open-choice.test.mjs が比べる）
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
 // image() は 16MiB を超えるファイルを描かない（真っ白になる。2400x2400 で 17.3MB の PNG は描けず、2300x2300 で 15.9MB は描けた）。
 // これより大きい画像は、表示用に小さくしたものを出す。倍率や見出しの大きさは、元の画像の大きさで数える
