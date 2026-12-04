@@ -101,7 +101,8 @@ export default class ImageView extends View {
       if (real) this.file = real;
       const dirChanged = !this.siblings.length || dirname(this.siblings[0]) !== dirname(this.file);
       this.load(cx);
-      if (dirChanged) { this.listSiblings(cx); this.follow(cx); }
+      if (dirChanged || !this.siblings.includes(this.file)) this.listSiblings(cx);
+      if (dirChanged) this.follow(cx);
     });
     cx.notify();
   }
@@ -163,7 +164,9 @@ export default class ImageView extends View {
     cx.spawn(async (cx) => {
       const r = await exec("/bin/ls", ["-1", dir]).catch(() => null);
       if (!r || dirname(this.file) !== dir) return;
-      this.siblings = r.stdout.split("\n").filter((n) => n && !n.startsWith(".") && IMAGE_EXT.test(n))
+      // 今の画像は、隠しファイルや一覧の形でない拡張子（Open… では何でも選べる）でも入れる。入れないと、めくりの位置が -1 になる
+      const current = basename(this.file);
+      this.siblings = r.stdout.split("\n").filter((n) => n === current || (n && !n.startsWith(".") && IMAGE_EXT.test(n)))
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })).map((n) => `${dir}/${n}`);
       cx.notify();
     });

@@ -46,3 +46,29 @@ test("4096 以下の画像は縮めない", async () => {
   assert.ok(!state.log.some((c) => c[0].endsWith("sips") && c.includes("-Z")));
   assert.doesNotMatch(v.img.path, /-s\.png$/);
 });
+
+test("隠しファイルの画像を開いても、めくりの位置が崩れない", async () => {
+  const { v, cx } = await open("/d/.hidden.png", { files: ["a.png", "b.png", ".hidden.png"] });
+  assert.ok(v.siblings.includes("/d/.hidden.png"), JSON.stringify(v.siblings));
+  assert.equal(v.siblings.length, 3);
+  v.step(1, cx);
+  const next = v.file;
+  await tick();
+  v.switchTo("/d/.hidden.png", cx);
+  await tick();
+  v.step(-1, cx);
+  assert.notEqual(v.file, next, "← と → で同じ画像に飛ぶ");
+});
+
+test("拡張子が一覧の形でない画像を開いても、今の画像を一覧に入れる", async () => {
+  const { v } = await open("/d/scan.jp2", { files: ["a.png", "scan.jp2"] });
+  assert.deepEqual(v.siblings, ["/d/a.png", "/d/scan.jp2"]);
+});
+
+test("同じフォルダの中で隠しファイルに替えても、一覧に入れる", async () => {
+  const { v, cx } = await open("/d/a.png", { files: ["a.png", "b.png", ".hidden.png"] });
+  assert.equal(v.siblings.length, 2);
+  v.switchTo("/d/.hidden.png", cx);
+  await tick();
+  assert.ok(v.siblings.includes("/d/.hidden.png"), JSON.stringify(v.siblings));
+});
