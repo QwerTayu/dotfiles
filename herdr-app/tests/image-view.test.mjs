@@ -48,10 +48,18 @@ test("16MiB を超える画像は、表示用に JPEG にして出す（元の�
 
 test("透過のある画像は PNG のまま、収まるまで縦横を縮める", async () => {
   const { v } = await open("/d/big.png", { files: ["big.png"], px: [4096, 4096], bytes: 30 * MB, alpha: true, out: (p) => (p.includes("-s0.") ? 20 * MB : 10 * MB) });
-  const r = resizes();
-  assert.deepEqual(r.map((c) => c[c.indexOf("-Z") + 1]), ["4096", "3072"]);
-  assert.ok(r.every((c) => c.includes("png")));
+  const sides = resizes().map((c) => Number(c[c.indexOf("-Z") + 1]));
+  assert.equal(sides.length, 2);
+  assert.ok(sides[1] < sides[0]);
+  assert.ok(resizes().every((c) => c.includes("png")));
   assert.match(v.img.path, /-s1\.png$/);
+});
+
+test("透過のある画像は、1 回目から縦横を縮める（同じ縦横の PNG を作り直さない）", async () => {
+  // 同じ縦横の PNG にしても、ファイルの大きさはほとんど変わらない（17,647,528 → 17,660,545 バイト）
+  await open("/d/a.png", { files: ["a.png"], px: [2100, 2100], bytes: 17647528, alpha: true, out: () => 9 * MB });
+  const first = Number(resizes()[0][resizes()[0].indexOf("-Z") + 1]);
+  assert.ok(first <= 1575, `1 回目が ${first}px（元は 2100px）`);
 });
 
 test("16MiB 以下の画像は、縦横が大きくても小さくしない", async () => {

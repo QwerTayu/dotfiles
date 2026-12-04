@@ -156,7 +156,7 @@ export default class ImageView extends View {
         let path = rel, scaled = false;
         const destBytes = native ? Number(bytes) : Number((await exec("/usr/bin/stat", ["-f", "%z", dest])).stdout.trim());
         if (ext !== "svg" && destBytes > MAX_BYTES) {
-          path = await this.shrink(dest, Math.max(w, h), seq);
+          path = await this.shrink(dest, Math.max(w, h), destBytes, seq);
           exec("/bin/rm", ["-f", dest]);
           this.forget(dest);
           scaled = true;
@@ -181,10 +181,13 @@ export default class ImageView extends View {
     });
   }
 
-  // 16MiB を超える画像を、表示用に小さくする。透過がなければ同じ縦横の JPEG（品質 90）にし、透過があれば PNG のまま縦横を縮める。
+  // 16MiB を超える画像（bytes）を、表示用に小さくする。透過がなければ同じ縦横の JPEG（品質 90）にし、透過があれば PNG のまま縦横を縮める。
   // それでも大きければ、縦横を 3/4 ずつ縮めて、収まるまで繰り返す。返すのは ~/.config/herdr-app からの相対パス
-  async shrink(src, side, seq) {
+  async shrink(src, side, bytes, seq) {
     const alpha = /hasAlpha: yes/.test((await exec("/usr/bin/sips", ["-g", "hasAlpha", src])).stdout);
+    // PNG のままだと、同じ縦横ではファイルの大きさがほとんど変わらない。ファイルの大きさは面積に比例するとみて、
+    // 収まりそうな縦横（3/4 より大きくはしない）から始める
+    if (alpha && side) side = Math.floor(side * Math.min(0.75, Math.sqrt(MAX_BYTES / bytes) * 0.95));
     // 縦横がわからない（side が 0）ときは、1 回目は -Z を付けずに形式だけを変え、できたものの縦横から縮め始める
     for (let k = 0; k < 8 && (k === 0 || side >= 16); k++, side = Math.floor((side * 3) / 4)) {
       const rel = `${CACHE_REL}/${Date.now()}-${seq}-s${k}.${alpha ? "png" : "jpg"}`;
