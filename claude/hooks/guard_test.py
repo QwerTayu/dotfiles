@@ -445,6 +445,17 @@ class Explain(unittest.TestCase):
                   "gh api -X PATCH repos/$R -f x=y", "gh api -X PUT repos/$O/$N/branches/main/protection", "gh api -X POST user/repos -f name=x"):
             self.assertIsNone(gh(c), c)
 
+    def test_gh_api_file_rewritten(self):
+        # 同じコマンドで書き直すファイルの、古い中身を出さない
+        import json
+        Path(self.tmp, "r.json").write_text(json.dumps({"event": "COMMENT", "body": "古い本文"}))
+        for c in ("echo '{}' > r.json && gh api repos/a/b/pulls/3/reviews --input r.json", "cat > r.json <<'EOF'\n{}\nEOF\ngh api repos/a/b/pulls/3/reviews --input r.json",
+                  "F=r.json; echo x > $F; gh api repos/a/b/pulls/3/reviews --input $F", "python3 -c 'open(\"r.json\",\"w\")'; gh api repos/a/b/pulls/3/reviews --input r.json"):
+            s = guard.explain_gh(c, self.tmp)
+            self.assertNotIn("古い本文", s, c)
+            self.assertIn("読んでいない", s, c)
+        self.assertIn("古い本文", guard.explain_gh(f'S={self.tmp}; gh api repos/a/b/pulls/3/reviews --input "$S/r.json"', "/"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",

@@ -136,6 +136,7 @@ class Shell:
             self.funcs: dict[str, str] = {}  # 関数の中身。呼んだときに、引数を当てはめて読む
             self.called: set[str] = set()
             self.mute = 0                    # 関数の定義を読んでいる間は、動くコマンドに数えない
+            self.written: set[str] = set()   # > で書き込むファイル
             self.opaque = False              # 中身を読めないコマンドがある（$f や、パイプで渡した bash など）
         else:
             self.root, self.env, self.nest = parent.root, dict(parent.env), parent.nest + 1
@@ -174,6 +175,8 @@ class Shell:
                 self.pending.append((text, self.redir == "<<-", q is not None, self.holder))
             elif self.redir == "<<<":
                 self.holder["here"] = text
+            elif ">" in self.redir:
+                self.root.written.add(os.path.normpath(os.path.join(self.cwd, text)))
             self.redir = None
         else:
             self.words.append((text, q))
@@ -1245,7 +1248,7 @@ def api_unclear(end: str) -> bool:
     return kind.startswith("$")
 
 
-def explain_api(c: Cmd) -> str | None:
+def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
     """gh api で PR・issue に書き込むとき（コメント・返信・レビュー・編集・マージなど）の説明。読むだけなら None。"""
     method, end, fields, file = api_parts(c) or ("GET", "", {}, None)
     if end.strip("/") == "graphql":
@@ -1263,7 +1266,9 @@ def explain_api(c: Cmd) -> str | None:
     repo, kind, num, rest = m.groups()
     what = {"pulls": "PR", "issues": "issue"}[kind] + (f" {num}" if num else "") + (f"（{repo}）" if repo else "")
     data = dict(fields)
-    if file and file != "-" and "$" not in file:
+    # 同じコマンドの中で書くファイルは、いま読むと書き直す前の中身になる
+    fresh = bool(file) and (os.path.normpath(os.path.join(c.cwd, file)) in written or cmd.count(os.path.basename(file)) > 1)
+    if file and file != "-" and "$" not in file and not fresh:
         try:
             with open(os.path.join(c.cwd, file), encoding="utf-8") as f:
                 data.update(json.load(f))
@@ -1288,15 +1293,16 @@ def explain_api(c: Cmd) -> str | None:
         text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else f"。本文はファイル {body[1:]}" if body.startswith("@")
                  else f"。本文：「{preview(body)}」")
     elif file and len(data) == len(fields):
-        text += "。中身は標準入力（読み取らない）" if file == "-" else f"。中身はファイル {file}（まだ読めない）"
+        text += "。中身は標準入力（読み取らない）" if file == "-" else f"。中身はファイル {file}（{'このコマンドの中でも使うので、読んでいない' if fresh else 'まだ読めない'}）"
     return text
 
 
 def explain_gh(cmd: str, cwd: str = "/") -> str | None:
     parts = []
+    sh = parse(cmd, cwd)
     for c in commands(cmd, cwd, "gh"):
         pick, words, repo = gh_parts(c)
-        api = explain_api(c)
+        api = explain_api(c, cmd, sh.written)
         if api:
             parts.append(api + ("。くり返しの中なので、何回も動く" if c.loop else ""))
             continue
