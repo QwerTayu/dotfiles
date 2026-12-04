@@ -362,43 +362,99 @@ def needs_description(inp: dict, cmd: str, asking: bool) -> str | None:
 # settings の ask で出る確認の画面に、何が起きるかを足す（2026-12-04）。ask のルールは残し、ここは説明だけを出す
 
 def git_out(path: str, *args) -> str | None:
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=10)
+    try:
+        r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+def tokens(line: str) -> list[str] | None:
+    """1 行を、引用符を考えて語に分け、最初の ; && || | & で止める。heredoc で渡す本文は __HEREDOC__ に置き換える。"""
+    line = re.sub(r"\"\$\(cat\s+<<-?\s*['\"]?\w+['\"]?\s*\)?\"?\s*$", "__HEREDOC__", line)
+    try:
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        out = []
+        skip = False
+        for t in lex:
+            if skip:  # リダイレクトの行き先（2>&1 の 1、> file の file）
+                skip = False
+                continue
+            if t in (";", "&&", "||", "|", "&", ";;"):
+                break
+            if re.fullmatch(r"[<>&]*[<>][<>&]*", t):  # リダイレクト（> >> 2> >& &> <）は引数ではない
+                if out and out[-1].isdigit():
+                    out.pop()  # 2>&1 の 2
+                skip = True
+                continue
+            out.append(t)
+        return out
+    except ValueError:
+        return None
+
+
+def repo_path(cmd: str, m: re.Match, cwd: str, c_path: str | None) -> str:
+    path = expand(c_path or last_cd(cmd, m.start() + 1, cwd) or ".", {})
+    path = os.path.expanduser(path)
+    return path if os.path.isabs(path) else os.path.join(cwd or ".", path)
 
 
 def explain_push(cmd: str, cwd: str) -> str | None:
     parts = []
-    for m in re.finditer(CMD + r"git\s+(?:-C\s+(\S+)\s+)?push\b([^;&|\n]*)", cmd):
-        path = os.path.expanduser(m.group(1) or last_cd(cmd, m.start() + 1, cwd) or ".")
-        if not os.path.isabs(path):
-            path = os.path.join(cwd or ".", path)
-        args = m.group(2).split()
-        common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir") or path
-        repo = os.path.basename(os.path.dirname(common) if common.endswith("/.git") else common)  # worktree でも元の名前
-        if "--delete" in args or "-d" in args:
-            names = [a for a in args if not a.startswith("-")][1:]
-            parts.append(f"{repo} のリモートのブランチ {'・'.join(names)} を消す")
+    for m in re.finditer(CMD + r"git\s+(?:-C\s+(\S+)\s+)?push\b", cmd):
+        path = repo_path(cmd, m, cwd, m.group(1))
+        common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if common is None:
+            parts.append(f"push する（どのリポジトリか読み取れない：{path}）")
             continue
-        branch = git_out(path, "branch", "--show-current") or "?"
-        words = [a for a in args if not a.startswith("-")]
-        if len(words) >= 2:  # git push <remote> <ref>：書いた送り先を見る
-            ref = words[1].split(":")[-1]
-            target = f"{words[0]}/{ref}"
-            upstream = target if git_out(path, "rev-parse", "--verify", "-q", target) else None
+        repo = os.path.basename(os.path.dirname(common) if common.endswith("/.git") else common)  # worktree でも元の名前
+        words = tokens(cmd[m.end():].split("\n", 1)[0]) or []
+        flags = [w for w in words if w.startswith("-")]
+        pos = [w for w in words if not w.startswith("-")]
+        force = any(f in ("-f", "--force") or f.startswith("--force-with-lease") for f in flags)
+        for f, what in (("--mirror", "リポジトリをまるごと（mirror）"), ("--all", "ブランチを全部"), ("--tags", "タグを全部")):
+            if f in flags:
+                parts.append(f"{repo} の{what} push する" + ("。強制 push" if force else ""))
+                break
         else:
-            upstream = git_out(path, "rev-parse", "--abbrev-ref", "@{upstream}")
-            target = upstream
-        base = upstream or git_out(path, "rev-parse", "--abbrev-ref", "origin/HEAD") or "origin/main"
-        log = git_out(path, "log", "--format=%h %s", f"{base}..HEAD") or ""
-        commits = [l for l in log.splitlines() if l]
-        coauth = git_out(path, "log", "--format=%(trailers:key=Co-Authored-By,valueonly)", f"{base}..HEAD") or ""
-        n_co = sum(1 for l in coauth.splitlines() if l.strip())
-        force = any(a in ("-f", "--force") or a.startswith("--force-with-lease") for a in args)
-        head = (f"{repo} の {branch} を push する（{target + ' へ' if upstream else (target or '新しいブランチ') + '（新しいブランチ）へ'}）。"
-                f"コミット {len(commits)} 件、うち Co-Authored-By 付き {n_co} 件"
-                + ("。強制 push（リモートの履歴を書き換える）" if force else ""))
-        listed = "".join(f"\n　　{c}" for c in commits[:8]) + ("\n　　…" if len(commits) > 8 else "")
-        parts.append(head + listed)
+            current = git_out(path, "branch", "--show-current") or "HEAD"
+            remote = pos[0] if pos else None
+            specs = pos[1:]
+            if "--delete" in flags or "-d" in flags:
+                parts.append(f"{repo} のリモート {remote} のブランチ {'・'.join(specs)} を消す")
+                continue
+            if not specs:
+                up = git_out(path, "rev-parse", "--abbrev-ref", f"{current}@{{upstream}}")
+                if not up:
+                    parts.append(f"{repo} の {current} を push する（送り先が決まっていない：upstream がない。"
+                                 "このままだと失敗するか、push.autoSetupRemote があれば同じ名前の新しいブランチになる）")
+                    continue
+                remote, dst = up.split("/", 1)
+                specs = [f"{current}:{dst}"]
+            for spec in specs:
+                f = force or spec.startswith("+")
+                spec = spec.lstrip("+")
+                src, _, dst = spec.partition(":")
+                dst = dst or src
+                src = current if src == "HEAD" else src
+                dst = current if dst == "HEAD" else dst
+                if not src:
+                    parts.append(f"{repo} のリモート {remote} のブランチ {dst} を消す")
+                    continue
+                if git_out(path, "rev-parse", "--verify", "-q", f"refs/tags/{src}"):
+                    parts.append(f"{repo} のタグ {src} を {remote} へ push する" + ("。強制 push" if f else ""))
+                    continue
+                target = f"{remote}/{dst}"
+                exists = git_out(path, "rev-parse", "--verify", "-q", f"refs/remotes/{target}")
+                base = target if exists else (git_out(path, "rev-parse", "--abbrev-ref", f"{remote}/HEAD") or f"{remote}/main")
+                commits = [l for l in (git_out(path, "log", "--format=%h %s", f"{base}..{src}") or "").splitlines() if l]
+                coauth = git_out(path, "log", "--format=%(trailers:key=Co-Authored-By,valueonly)", f"{base}..{src}") or ""
+                n_co = sum(1 for l in coauth.splitlines() if l.strip())
+                head = (f"{repo} の {src} を push する（{target} へ{'' if exists else '。新しいブランチ'}）。"
+                        f"コミット {len(commits)} 件、うち Co-Authored-By 付き {n_co} 件"
+                        + ("。強制 push（リモートの履歴を書き換える）" if f else ""))
+                parts.append(head + "".join(f"\n　　{c}" for c in commits[:8]) + ("\n　　…" if len(commits) > 8 else ""))
     return "\n　".join(parts) if parts else None
 
 
@@ -417,40 +473,71 @@ def preview(s: str | None, n: int = 120) -> str:
     return s if len(s) <= n else s[:n] + "…"
 
 
+def body_of(words: list[str], body: tuple, file: tuple) -> str | None:
+    """本文の説明。heredoc なら読み取らない。ファイルならファイル名。"""
+    b = flag(words, *body)
+    if b == "__HEREDOC__":
+        return "本文は heredoc（読み取らない）"
+    if b:
+        return f"本文：「{preview(b)}」"
+    f = flag(words, *file)
+    return f"本文はファイル {f}" if f else None
+
+
 def explain_gh(cmd: str) -> str | None:
     parts = []
-    for m in re.finditer(CMD + r"gh\s+(pr|issue)\s+(create|merge|comment|review|close)\b([^;&|\n]*)", cmd):
+    for m in re.finditer(CMD + r"gh\s+(pr|issue)\s+(create|merge|comment|review|close)\b", cmd):
         kind, verb = m.group(1), m.group(2)
-        try:
-            words = shlex.split(m.group(3))
-        except ValueError:
-            words = m.group(3).split()
+        words = tokens(cmd[m.end():].split("\n", 1)[0])
+        if words is None:
+            parts.append(f"gh {kind} {verb}（引数を読み取れない）")
+            continue
         num = next((w for w in words if re.fullmatch(r"#?\d+|https://\S+", w)), "")
         what = {"pr": "PR", "issue": "issue"}[kind] + (f" {num}" if num else "")
+        repo = flag(words, "-R", "--repo")
+        what += f"（{repo}）" if repo else ""
+        body = body_of(words, ("--body", "-b"), ("--body-file", "-F"))
         if verb == "create":
-            parts.append(f"{what} を作る：「{preview(flag(words, '--title', '-t'))}」"
-                         + (f"（{flag(words, '--base', '-B')} へ）" if flag(words, "--base", "-B") else ""))
+            if "--fill" in words or "-f" in words:
+                title = "題と本文はコミットから"
+            else:
+                t = flag(words, "--title", "-t")
+                title = f"「{preview(t)}」" if t else "（題の指定なし）"
+            base = flag(words, "--base", "-B")
+            parts.append(f"{what} を作る：{title}" + (f"（{base} へ）" if base else "") + (f"。{body}" if body else ""))
         elif verb == "merge":
-            how = next((w for w in ("--merge", "--squash", "--rebase") if w in words), "")
-            parts.append(f"{what} をマージする {how}".strip())
-        elif verb in ("comment", "review"):
-            parts.append(f"{what} にコメントする（相手に通知が飛ぶ）：「{preview(flag(words, '--body', '-b'))}」")
+            labels = {"--merge": "マージコミット", "--squash": "squash", "--rebase": "rebase", "--delete-branch": "ブランチを消す",
+                      "--admin": "保護を無視する（--admin）", "--auto": "条件がそろったら自動で"}
+            opts = [labels[o] for o in labels if o in words or (o == "--delete-branch" and "-d" in words)]
+            parts.append(f"{what} をマージする" + (f"（{'・'.join(opts)}）" if opts else ""))
+        elif verb == "review":
+            how = next((label for o, label in (("--approve", "承認する"), ("-a", "承認する"),
+                                                ("--request-changes", "修正を求める"), ("-r", "修正を求める"),
+                                                ("--comment", "コメントする"), ("-c", "コメントする")) if o in words), "レビューする")
+            parts.append(f"{what} を{how}（相手に通知が飛ぶ）" + (f"。{body}" if body else ""))
+        elif verb == "comment":
+            parts.append(f"{what} にコメントする（相手に通知が飛ぶ）" + (f"。{body}" if body else "。本文の指定なし"))
         else:
-            parts.append(f"{what} を閉じる")
+            c = flag(words, "--comment", "-c")
+            parts.append(f"{what} を閉じる" + (f"。コメント：「{preview(c)}」" if c else ""))
     return "\n　".join(parts) if parts else None
 
 
-SEND_KEYS = ["channel_id", "channel", "to", "cc", "subject", "summary", "start", "attendees",
-             "text", "message", "body", "message_text", "post_at", "thread_ts"]
+# 先に出す引数（宛先・題・時刻）。ここにないものも、渡されたものは全部出す（引数名をツールごとに当てにしない）
+FIRST_KEYS = ["channel_id", "to", "cc", "bcc", "replyAll", "reply_broadcast", "subject", "summary",
+              "startTime", "endTime", "attendees", "addedAttendees", "removedAttendeeEmails",
+              "eventId", "messageId", "draftId", "responseStatus", "notificationLevel", "post_at", "thread_ts"]
 
 
 def explain_mcp(tool: str, inp: dict) -> str:
-    """送信系の MCP ツールの確認の画面に、宛先と本文の頭を出す。"""
+    """送信系の MCP ツールの確認の画面に、渡された引数を全部（宛先などを先に）出す。"""
+    keys = [k for k in FIRST_KEYS if k in inp] + [k for k in inp if k not in FIRST_KEYS]
     fields = []
-    for k in SEND_KEYS:
-        v = inp.get(k)
-        if v not in (None, "", []):
-            fields.append(f"{k}: {preview(json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v)}")
+    for k in keys:
+        v = inp[k]
+        if v in (None, "", []):
+            continue
+        fields.append(f"{k}: {preview(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))}")
     name = tool.split("__")[-1]
     return f"{name}（外に送る・人に通知が飛ぶ）" + "".join(f"\n　　{f}" for f in fields)
 
