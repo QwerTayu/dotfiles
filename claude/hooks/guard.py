@@ -1263,7 +1263,7 @@ def api_unclear(end: str) -> bool:
 def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
     """gh api で PR・issue に書き込むとき（コメント・返信・レビュー・編集・マージなど）の説明。読むだけなら None。"""
     method, end, fields, file = api_parts(c) or ("GET", "", {}, None)
-    if end.strip("/") == "graphql":
+    if re.search(r"(?:^|/)graphql/?$", end) and "repos/" not in end:
         query = fields.get("query", "")
         if "mutation" in query:
             return f"GitHub の API（graphql）で書き込む：{preview(query)}" + "".join(

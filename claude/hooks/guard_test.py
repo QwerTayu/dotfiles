@@ -511,6 +511,10 @@ class Explain(unittest.TestCase):
         self.assertIn("中身：{}", gh("empty.json"))
         self.assertIn("まだ読めない", gh("bad.json"))
 
+    def test_gh_api_graphql_url(self):
+        self.assertIn("書き込む", guard.explain_gh("gh api https://api.github.com/graphql -f query='mutation{x}'", "/"))
+        self.assertIsNone(guard.explain_gh("gh api https://api.github.com/graphql -f query='query{x}'", "/"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
