@@ -193,6 +193,8 @@
   ],
   "link_handlers": [
     "md-preview",
+    "image-view",
+    "pdf-view",
     "open-choice"
   ]
 }

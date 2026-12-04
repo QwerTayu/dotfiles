@@ -60,6 +60,14 @@ link herdr-app/mods/open-choice/main.js  .config/herdr-app/mods/open-choice/main
 link herdr-app/mods/open-choice/mod.json .config/herdr-app/mods/open-choice/mod.json
 cp "$DOTFILES/herdr-app/mods/open-choice/link.js" "$HOME/.config/herdr-app/mods/open-choice/link.js" && echo "copy: open-choice/link.js"
 link herdr-app/mdview.sh             .local/bin/mdview
+# 自作の mod: Image View・PDF View（画像と PDF を見る。PDF は mupdf-tools の mutool で 1 ページずつ PNG にする）。link.js は md-preview と同じ理由でコピー
+for m in image-view pdf-view; do
+  link herdr-app/mods/$m/main.js  .config/herdr-app/mods/$m/main.js
+  link herdr-app/mods/$m/mod.json .config/herdr-app/mods/$m/mod.json
+  cp "$DOTFILES/herdr-app/mods/$m/link.js" "$HOME/.config/herdr-app/mods/$m/link.js" && echo "copy: $m/link.js"
+done
+link herdr-app/imgview.sh            .local/bin/imgview
+link herdr-app/pdfview.sh            .local/bin/pdfview
 link mise/config.toml                .config/mise/config.toml
 link ghostty/config.ghostty          .config/ghostty/config.ghostty
 link karabiner                       .config/karabiner   # フォルダごとリンクする（Karabiner はファイルを置き換えて保存するので、ファイルのリンクは切れる）
