@@ -226,6 +226,119 @@ class Summary(unittest.TestCase):
         self.assertIn("読み取れない", s)
 
 
+class Explain(unittest.TestCase):
+    """settings の ask に当たる操作の、確認の画面の説明（2026-12-04。R の番号は PR #12 のレビューの指摘）"""
+
+    def setUp(self):
+        import subprocess, tempfile
+        self.tmp = tempfile.mkdtemp()
+        sh = lambda *a, cwd=self.tmp: subprocess.run(a, cwd=cwd, capture_output=True, text=True, check=True)
+        sh("git", "init", "-q", "--bare", "-b", "main", "origin.git")
+        sh("git", "clone", "-q", "origin.git", "repo")
+        self.repo = self.tmp + "/repo"
+        r = self.r = lambda *a: sh(*a, cwd=self.repo)
+        r("git", "commit", "-q", "--allow-empty", "-m", "init")
+        r("git", "push", "-q", "-u", "origin", "main")
+        r("git", "remote", "set-head", "origin", "main")
+        r("git", "commit", "-q", "--allow-empty", "-m", "一つ目\n\nCo-Authored-By: Claude <x@example.com>")
+        r("git", "commit", "-q", "--allow-empty", "-m", "二つ目")
+
+    def push(self, cmd, cwd=None):
+        return guard.explain_push(cmd, cwd or self.repo)
+
+    def test_push_lists_commits(self):
+        s = self.push("git push")
+        self.assertIn("repo の main を push する（origin/main へ）", s)
+        self.assertIn("コミット 2 件、うち Co-Authored-By 付き 1 件", s)
+        self.assertIn("一つ目", s)
+
+    def test_push_head(self):
+        # R1：HEAD は今のブランチ。origin/HEAD（既定のブランチ）と取り違えない
+        self.r("git", "switch", "-q", "-c", "feat")
+        self.r("git", "commit", "-q", "--allow-empty", "-m", "feat1")
+        s = self.push("git push -u origin HEAD")
+        self.assertIn("feat を push する（origin/feat へ。新しいブランチ）", s)
+        self.r("git", "push", "-q", "-u", "origin", "feat")
+        self.r("git", "commit", "-q", "--allow-empty", "-m", "feat2")
+        s = self.push("git push origin HEAD")
+        self.assertIn("origin/feat へ）。コミット 1 件", s)
+
+    def test_push_delete_and_force_refspec(self):
+        # R2：:feat は削除、+feat は強制
+        self.assertIn("ブランチ feat を消す", self.push("git push origin :feat"))
+        self.assertIn("ブランチ feat を消す", self.push("git push origin --delete feat"))
+        s = self.push("git push origin +main")
+        self.assertIn("origin/main へ", s)
+        self.assertIn("強制 push", s)
+        self.assertIn("強制 push", self.push("git push --force -u origin main"))
+
+    def test_push_named_branch(self):
+        # R3：名指しした別のブランチのコミットを並べる
+        self.r("git", "branch", "other", "main~1")
+        self.r("git", "switch", "-q", "-c", "feat")
+        self.r("git", "commit", "-q", "--allow-empty", "-m", "feat だけ")
+        s = self.push("git push origin other")
+        self.assertIn("repo の other を push する（origin/other へ。新しいブランチ）。コミット 1 件", s)
+        self.assertIn("一つ目", s)
+        self.assertNotIn("feat だけ", s)
+
+    def test_push_cd_quoted_and_var(self):
+        # R4：cd の引用符・変数を読む。読めなければ件数を出さない
+        self.assertIn("コミット 2 件", self.push(f'cd "{self.repo}" && git push', "/"))
+        self.assertIn("読み取れない", self.push("cd $NO_SUCH_VAR_X && git push", "/"))
+
+    def test_push_redirect(self):
+        # 2026-12-04 に過去のコマンドで崩れた形：リダイレクトを push の引数として読まない
+        self.assertIn("repo の main を push する（origin/main へ）", self.push("git push 2>&1 | tail -1"))
+        self.assertIn("repo の main を push する（origin/main へ）", self.push("git push origin main > /tmp/out.txt"))
+
+    def test_push_no_upstream(self):
+        # R5：upstream がないときの文
+        self.r("git", "switch", "-q", "-c", "fresh")
+        s = self.push("git push")
+        self.assertIn("送り先が決まっていない", s)
+        self.assertNotIn("新しいブランチ（新しいブランチ）", s)
+
+    def test_push_tags(self):
+        # R9：タグの push はタグと出す
+        self.assertIn("タグを全部", self.push("git push --tags"))
+        self.r("git", "tag", "v1.0")
+        self.assertIn("タグ v1.0", self.push("git push origin v1.0"))
+
+    def test_gh_heredoc_and_quotes(self):
+        # R6：heredoc の本文は読み取らず、題は引用符の中を 1 つとして読む。& で切らない
+        cmd = guard.strip_heredocs('gh pr create --title "guard の説明を足す" --base main --body "$(cat <<\'EOF\'\n本文\nEOF\n)"')
+        s = guard.explain_gh(cmd)
+        self.assertIn("PR を作る：「guard の説明を足す」（main へ）。本文は heredoc（読み取らない）", s)
+        self.assertIn("本文：「A & B」", guard.explain_gh('gh issue comment 3 --body "A & B"'))
+
+    def test_gh_options(self):
+        # R7：承認・修正の依頼、--fill、--body-file、merge の --delete-branch・--admin
+        self.assertIn("承認する", guard.explain_gh("gh pr review 12 --approve"))
+        self.assertIn("修正を求める", guard.explain_gh("gh pr review 12 --request-changes -b 直して"))
+        self.assertIn("題と本文はコミットから", guard.explain_gh("gh pr create --fill"))
+        self.assertIn("本文はファイル x.md", guard.explain_gh("gh pr comment 12 --body-file x.md"))
+        s = guard.explain_gh("gh pr merge 11 --merge --delete-branch --admin")
+        self.assertIn("マージコミット・ブランチを消す・保護を無視する", s)
+        self.assertIn("（題の指定なし）", guard.explain_gh("gh pr create --base main"))
+        self.assertIn("gh pr merge 1 つ", guard.summarize("gh pr merge 11 --merge"))
+
+    def test_mcp(self):
+        # R8：引数名をツールごとに当てにせず、渡されたものを全部出す（宛先などを先に）
+        r = guard.decide({"tool_name": "mcp__slack-tmllab__slack_send_message",
+                          "tool_input": {"message": "明日の資料です", "channel_id": "C1", "reply_broadcast": True}})
+        self.assertEqual(r[0], "ask")
+        self.assertLess(r[1].index("channel_id: C1"), r[1].index("message: 明日の資料です"))
+        self.assertIn("reply_broadcast: true", r[1])
+        r = guard.decide({"tool_name": "mcp__claude_ai_Gmail__reply",
+                          "tool_input": {"messageId": "m1", "replyAll": True, "body": "了解です"}})
+        self.assertIn("replyAll: true", r[1])
+        r = guard.decide({"tool_name": "mcp__claude_ai_Google_Calendar__create_event",
+                          "tool_input": {"summary": "ゼミ", "startTime": "2026-12-05T10:00", "attendees": ["a@example.com"]}})
+        self.assertIn("startTime: 2026-12-05T10:00", r[1])
+        self.assertIsNone(guard.decide({"tool_name": "mcp__slack-tmllab__slack_read_channel", "tool_input": {}}))
+
+
 class Decide(unittest.TestCase):
     def test_write_secret(self):
         d = {"tool_name": "Write", "tool_input": {"file_path": ".env", "content": f"KEY={FAKE_ANT}"}}
