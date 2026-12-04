@@ -1217,6 +1217,10 @@ API_ACTS = {
 API_EVENTS = {"APPROVE": "承認", "REQUEST_CHANGES": "修正の依頼", "COMMENT": "コメント"}
 
 
+class FromFile(str):
+    """-F body=@x.md の x.md。-f は @ で始まっても文字のまま送る。"""
+
+
 def api_parts(c: Cmd) -> tuple[str, str, dict, str | None] | None:
     """gh api のコマンドの (メソッド, 宛先, -f・-F の中身, --input のファイル)。"""
     if gh_parts(c)[0][:1] != ["api"]:
@@ -1239,7 +1243,7 @@ def api_parts(c: Cmd) -> tuple[str, str, dict, str | None] | None:
             file = val
         else:
             key, _, v = val.partition("=")
-            fields[key] = v
+            fields[key] = FromFile(v[1:]) if name in ("-F", "--field") and v.startswith("@") else v
     return method or ("POST" if fields or file else "GET"), ends[0] if ends else "", fields, file
 
 
@@ -1263,7 +1267,7 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
         query = fields.get("query", "")
         if "mutation" in query:
             return f"GitHub の API（graphql）で書き込む：{preview(query)}"
-        if file or query.startswith(("@", "$", "__HEREDOC__")):
+        if file or isinstance(query, FromFile) or query.startswith(("$", "__HEREDOC__")):
             return "GitHub の API（graphql）を呼ぶ（中身を読み取れないので、書き込みかもしれない）"
         return None
     if method in ("GET", "HEAD") or not (re.search(r"(?:^|/)(?:pulls|issues)(?:/|$|\?)", end) or api_unclear(end)):
@@ -1298,8 +1302,8 @@ def explain_api(c: Cmd, cmd: str, written: set[str]) -> str | None:
         text += f"。行へのコメント {len(data['comments'])} 件"
     body = data.get("title") or data.get("body")
     if isinstance(body, str) and body:
-        text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else f"。本文はファイル {body[1:]}" if body.startswith("@")
-                 else f"。本文：「{preview(body)}」")
+        text += ("。本文は heredoc（読み取らない）" if "__HEREDOC__" in body else "。本文は標準入力（読み取らない）" if isinstance(body, FromFile) and body == "-"
+                 else f"。本文はファイル {body}" if isinstance(body, FromFile) else f"。本文：「{preview(body)}」")
     elif file and len(data) == len(fields):
         text += "。中身は標準入力（読み取らない）" if file == "-" else f"。中身はファイル {file}（{'このコマンドの中でも使うので、読んでいない' if fresh else 'まだ読めない'}）"
     return text

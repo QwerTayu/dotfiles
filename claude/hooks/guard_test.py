@@ -473,6 +473,13 @@ class Explain(unittest.TestCase):
                      ("-X PATCH repos/a/b/pulls/3", "PR 3（a/b） を書き換える")):
             self.assertIn(w, guard.explain_gh("gh api " + c, "/"), c)
 
+    def test_gh_api_mention(self):
+        # @ で始まる値をファイルとして読むのは -F だけ
+        gh = lambda c: guard.explain_gh(c, "/")  # noqa: E731
+        self.assertIn("本文：「@alice ありがとう」", gh("gh api repos/a/b/issues/3/comments -f body='@alice ありがとう'"))
+        self.assertIn("本文はファイル x.md", gh("gh api repos/a/b/issues/3/comments -F body=@x.md"))
+        self.assertIn("本文は標準入力", gh("gh api repos/a/b/issues/3/comments --field body=@- < x.md"))
+
     def test_gh_api_read_ok(self):
         for c in ("gh api repos/a/b/pulls/3/comments", "gh api --paginate repos/a/b/pulls/3/reviews --jq '.[].body'", "gh api -X GET search/issues -f q=x",
                   "gh api graphql -f query='query { viewer { login } }'", "gh api user", "gh api $URL", "gh api repos/a/b/contents/issues.md",
