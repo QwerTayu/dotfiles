@@ -117,3 +117,17 @@ test("描き直しの途中で失敗しても、出しているページの PNG 
   const closed = removedPaths();
   for (const d of dirs) assert.ok(closed.includes(d), `閉じても ${d} が残る`);
 });
+
+test("パスワード付きの PDF は、そう伝える", async () => {
+  const { v } = await open("/d/enc.pdf", {}, { pages: () => fail("argument error: cannot authenticate password: /d/enc.pdf\n") });
+  assert.match(v.error, /パスワード/);
+  assert.doesNotMatch(v.error, /argument error/);
+});
+
+test("壊れた PDF は、warning を除いたメッセージを出す", async () => {
+  const stderr = "format error: cannot find startxref\nwarning: trying to repair broken xref\nwarning: repairing PDF document\nsyntax error: invalid key in dict\n";
+  const { v } = await open("/d/cut.pdf", {}, { pages: () => fail(stderr) });
+  assert.match(v.error, /^PDF を読めませんでした/);
+  assert.match(v.error, /cannot find startxref/);
+  assert.doesNotMatch(v.error, /warning/);
+});

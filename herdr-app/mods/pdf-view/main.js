@@ -40,6 +40,13 @@ function parsePages(text) {
   return pages;
 }
 
+// mutool のエラーを、出す文にする。パスワード付きはそう伝え、ほかは warning の行を除いて並べる
+function pdfError(stderr, fallback) {
+  if (/cannot authenticate password/i.test(stderr)) return "パスワード付きの PDF は開けません（「Preview」で開いてください）";
+  const lines = stderr.split("\n").map((l) => l.trim()).filter((l) => l && !/^warning:/i.test(l));
+  return lines.length ? `${fallback}: ${lines.join(" / ")}` : fallback;
+}
+
 export default class PdfView extends View {
   init(_props, cx) {
     this.file = null;
@@ -152,7 +159,7 @@ export default class PdfView extends View {
         const info = await exec(MUTOOL, ["pages", file]).catch((e) => ({ code: 127, stderr: String(e) }));
         if (info.code === 127) throw new Error("mutool がありません（brew install mupdf-tools）");
         const sizes = parsePages(info.stdout);
-        if (!sizes.length) throw new Error(info.stderr.trim() || "PDF を読めませんでした");
+        if (!sizes.length) throw new Error(pdfError(info.stderr ?? "", "PDF を読めませんでした"));
         if (stale()) return;
         this.sizes = sizes;
         this.pngs.length = sizes.length; // ページが減ったら、うしろを捨てる
@@ -174,7 +181,7 @@ export default class PdfView extends View {
           const dpi = Math.max(1, Math.min(DPI, Math.floor((MAX_SIDE * 72) / big)));
           const r = await exec(MUTOOL, ["draw", "-q", "-r", String(dpi), "-o", `${out}/p-%d.png`, file, `${from + 1}-${to}`], { timeout: 120000 });
           if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
-          if (r.code !== 0) throw new Error(r.stderr.trim() || "PDF を描けませんでした");
+          if (r.code !== 0) throw new Error(pdfError(r.stderr ?? "", "PDF を描けませんでした"));
           // 描いた PNG の大きさで、ページの縦横比を直す
           const names = [];
           for (let i = from; i < to; i++) names.push(`${out}/p-${i + 1}.png`);
