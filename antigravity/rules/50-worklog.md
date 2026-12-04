@@ -3,7 +3,7 @@ trigger: always_on
 description: "工数の記録（agy では記録しない）"
 ---
 
-<!-- agy（Antigravity CLI）に読ませる入口。本体は下で読み込むファイル。dotfiles の antigravity/rules/ にあり、setup.sh が ~/.gemini/config/rules/ にリンクする -->
+<!-- agy（Antigravity CLI）向けに直接書いた決まり（ほかのファイルは読み込まない）。dotfiles の antigravity/rules/ にあり、setup.sh が ~/.gemini/config/rules/ にリンクする -->
 
 # 工数の記録
 

@@ -41,7 +41,7 @@ dotfiles/
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧
 ├── antigravity/
-│   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path) の 1 行。Slack・pstack の決まりは読ませず、工数は agy では記録しない）
+│   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path)。00-common と 40-records には agy 向けの読み替えを足し、50-worklog は本文を直接書く。Slack・pstack の決まりは読ませない）
 ├── herdr/
 │   └── readme.md           Herdr アプリの space とタブの分け方（TUI のころの設定はブランチ herdr-tui に残してある）
 ├── herdr-app/
@@ -114,6 +114,7 @@ clone 先は `~/dotfiles` でなくてもよい。`setup.sh` は自分が置か�
 
 非公開の `QwerTayu/dotfiles-private` を先に `~/dotfiles-private` に clone しておくと、
 `setup.sh` が最後に `~/dotfiles-private/setup.sh` も実行して、そちらのリンクも張る（なければ何もしない）。
+`agy`（Antigravity CLI）の決まりは、`~/dotfiles-private` と `~/Documents/task-management-data` のファイルを読み込むので、両方を clone してから効く。
 
 続けて、`mise/config.toml` に書いた node・java・marp-cli を入れる。
 
