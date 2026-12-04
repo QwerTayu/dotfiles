@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { state, reset } from "herdr";
-import { ok, tick, makeCx } from "./helpers.mjs";
+import { ok, fail, tick, makeCx, gated } from "./helpers.mjs";
 import ImageView from "../mods/image-view/main.js";
 
 // 画像の大きさ（sips -g の答え）とファイルの大きさ（stat -f %z の答え）を決めて、image-view の exec に答える。
 // px: 元の画像の縦横。bytes: 元のファイルの大きさ。out(path): sips で作ったファイルの大きさ。alpha: 透過があるか
 const MB = 1024 * 1024;
-function handler({ files = ["a.png"], px = [800, 600], bytes = 1000, out = () => MB, alpha = false } = {}) {
+// g と hold(cmd, args) を渡すと、hold が true を返す呼び出しを g に止めておく
+function handler({ files = ["a.png"], px = [800, 600], bytes = 1000, out = () => MB, alpha = false, g, hold = () => false } = {}) {
   return async (cmd, args) => {
+    if (g && hold(cmd, args)) return g.hold(cmd, args);
     const name = cmd.split("/").pop();
     if (name === "realpath") return ok(`${args[0]}\n`);
     if (name === "ls") return ok(files.join("\n") + "\n");
@@ -92,4 +94,20 @@ test("開いている間は、写した画像を定期的に touch する（1 �
   const touch = state.log.find((c) => c[0] === "/usr/bin/touch");
   assert.ok(touch, "touch していない");
   assert.ok(touch.includes(`/H/.config/herdr-app/${v.img.path}`));
+});
+
+// rm（すぐ消す）と sh -c 'sleep …; rm -f "$@"'（あとで消す）で消すパス
+const removed = () => state.log.flatMap((c) => (c[0] === "/bin/rm" ? c.slice(2) : c[0] === "/bin/sh" ? c.slice(4) : []));
+
+test("変換の途中で閉じたら、作りかけのファイルも消す（閉じたあとに書き終わる分は、あとで消す）", async () => {
+  const g = gated();
+  const { v } = await open("/d/photo.heic", { files: ["photo.heic"], g, hold: (cmd, args) => cmd.endsWith("sips") && args[0] === "-s" });
+  const conv = g.take(() => true);
+  assert.ok(conv, "sips の変換が来ていない");
+  const dest = conv.args.at(-1);
+  await v.close();
+  // アプリは閉じたあとタスクを取り消すので、conv の答えは返さない（ここで止まったまま）
+  assert.ok(removed().includes(dest), `閉じても ${dest} を消していない`);
+  const later = state.log.find((c) => c[0] === "/bin/sh");
+  assert.ok(later && later.includes(dest), "閉じたあとに書き終わる分を、あとで消していない");
 });

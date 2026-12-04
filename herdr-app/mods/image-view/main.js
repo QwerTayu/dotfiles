@@ -56,6 +56,7 @@ export default class ImageView extends View {
     this.handle = cx.focus_handle();
     this.watch = null;
     this.seq = 0; // 読み込みの番号。古い読み込みの結果を捨てるため
+    this.making = new Set(); // 作っている途中のファイル（絶対パス）。閉じたら、これも消す
     // mod の読み直しや落ちたときは close() が呼ばれず、写した画像が残る。開くたびに 1 日より古いものを消す
     if (!checking()) exec("/usr/bin/find", [`${appHome()}/${CACHE_REL}`, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+0", "-exec", "/bin/rm", "-rf", "{}", "+"]).catch(() => {});
     const file = props()?.file;
@@ -88,8 +89,17 @@ export default class ImageView extends View {
 
   async close() {
     this.watch?.cancel();
-    if (this.img) await exec("/bin/rm", ["-f", `${appHome()}/${this.img.path}`]);
+    const files = [...(this.img ? [`${appHome()}/${this.img.path}`] : []), ...this.making];
+    if (!files.length) return;
+    await exec("/bin/rm", ["-f", ...files]);
+    // アプリは閉じたあとタスクを取り消すが、走り出した cp・sips は止めない。閉じたあとに書き終わるファイルは、
+    // sips の時間切れ（60 秒）を過ぎてから消す
+    if (this.making.size) exec("/bin/sh", ["-c", 'sleep 65; rm -f "$@"', "sh", ...this.making]).catch(() => {});
   }
+
+  // 作っている途中のファイルとして覚える（閉じたときに消す）。できあがって出したか、消したら forget する
+  make(file) { this.making.add(file); return file; }
+  forget(file) { this.making.delete(file); }
 
   open(cx) {
     cx.spawn(async (cx) => {
@@ -131,6 +141,7 @@ export default class ImageView extends View {
         const st = await exec("/usr/bin/stat", ["-f", "%z %Fm", file]);
         if (st.code !== 0) throw new Error("ファイルがありません");
         const [bytes, mtime] = st.stdout.trim().split(" ");
+        this.make(dest);
         const r = native
           ? await exec("/bin/cp", [file, dest])
           : await exec("/usr/bin/sips", ["-s", "format", "png", file, "--out", dest], { timeout: 60000 });
@@ -147,8 +158,11 @@ export default class ImageView extends View {
         if (ext !== "svg" && destBytes > MAX_BYTES) {
           path = await this.shrink(dest, Math.max(w, h), seq);
           exec("/bin/rm", ["-f", dest]);
+          this.forget(dest);
           scaled = true;
         }
+        this.forget(dest);
+        this.forget(`${appHome()}/${path}`);
         if (seq !== this.seq || file !== this.file) { exec("/bin/rm", ["-f", `${appHome()}/${path}`]); return; }
         const old = this.img;
         this.img = { path, w: w || 800, h: h || 600, bytes: Number(bytes), mtime, known: Boolean(w && h), scaled };
@@ -171,13 +185,14 @@ export default class ImageView extends View {
     const alpha = /hasAlpha: yes/.test((await exec("/usr/bin/sips", ["-g", "hasAlpha", src])).stdout);
     for (let k = 0; k < 8 && side >= 16; k++, side = Math.floor((side * 3) / 4)) {
       const rel = `${CACHE_REL}/${Date.now()}-${seq}-s${k}.${alpha ? "png" : "jpg"}`;
-      const out = `${appHome()}/${rel}`;
+      const out = this.make(`${appHome()}/${rel}`);
       const format = alpha ? ["-s", "format", "png"] : ["-s", "format", "jpeg", "-s", "formatOptions", "90"];
       const r = await exec("/usr/bin/sips", ["-Z", String(side), ...format, src, "--out", out], { timeout: 60000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || "画像を縮められませんでした");
       const size = Number((await exec("/usr/bin/stat", ["-f", "%z", out])).stdout.trim());
       if (size <= MAX_BYTES) return rel;
       exec("/bin/rm", ["-f", out]);
+      this.forget(out);
     }
     throw new Error("画像を表示できる大きさ（16MB）まで小さくできませんでした");
   }
