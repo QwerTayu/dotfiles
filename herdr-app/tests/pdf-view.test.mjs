@@ -8,7 +8,8 @@ import PdfView from "../mods/pdf-view/main.js";
 const pagesXml = (sizes) => sizes.map(([w, h], i) => `<page pagenum="${i + 1}">\n<MediaBox l="0" b="0" r="${w}" t="${h}" />\n</page>`).join("\n");
 const isDraw = (cmd, args) => cmd.endsWith("mutool") && args[0] === "draw";
 const isSips = (cmd) => cmd.endsWith("sips");
-const drawRange = (args) => args.at(-1).split("-").map(Number); // "9-16" -> [9, 16]
+// mutool draw に渡したページ（"1-2,4" -> [1, 2, 4]）
+const drawPages = (args) => args.at(-1).split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, k) => a + k); });
 const drawDpi = (args) => Number(args[args.indexOf("-r") + 1]);
 
 // pdfs: パス -> ページの大きさの配列。hold(cmd, args) が true を返す呼び出しは、g に止めておく
@@ -31,7 +32,7 @@ function sipsAnswer(pdfs, args) {
   const draws = state.log.filter((c) => isDraw(c[0], c.slice(1)));
   return ok(args.filter((a) => a.endsWith(".png")).map((p) => {
     const i = Number(p.match(/p-(\d+)\.png$/)[1]);
-    const d = draws.findLast((c) => { const [a, b] = drawRange(c); return a <= i && i <= b; });
+    const d = draws.findLast((c) => drawPages(c).includes(i));
     const file = d.at(-2), dpi = drawDpi(d.slice(1));
     const [w, h] = pdfs[file][i - 1];
     return `${p}\n  pixelWidth: ${Math.round((w * dpi) / 72)}\n  pixelHeight: ${Math.round((h * dpi) / 72)}`;
@@ -99,7 +100,7 @@ test("描き直しの途中で失敗しても、出しているページの PNG 
   // 描き直し（ファイルが書き換わった）。9〜16 ページの mutool draw が timeout で失敗する
   const base = handler(pdfs);
   state.handler = async (cmd, args) => {
-    if (isDraw(cmd, args) && drawRange(args)[0] === 9) throw new Error("timeout");
+    if (isDraw(cmd, args) && drawPages(args)[0] === 9) throw new Error("timeout");
     return base(cmd, args);
   };
   await new Promise((r) => setTimeout(r, 2)); // 描き直しのフォルダの名前（Date.now()）を、前と違うものにする
@@ -154,7 +155,7 @@ test("mutool が入っていないときは、入れ方を案内する", async (
 
 test("描いている途中で閉じたら、描きかけのフォルダも消す", async () => {
   const g = gated();
-  const { v } = await open("/d/A.pdf", { "/d/A.pdf": a4(24) }, { g, hold: (cmd, args) => isDraw(cmd, args) && drawRange(args)[0] === 9 });
+  const { v } = await open("/d/A.pdf", { "/d/A.pdf": a4(24) }, { g, hold: (cmd, args) => isDraw(cmd, args) && drawPages(args)[0] === 9 });
   const draw = g.take(() => true);
   assert.ok(draw, "9〜16 ページの mutool draw が来ていない");
   const out = draw.args.find((a) => a.endsWith("/p-%d.png")).replace("/p-%d.png", "");
@@ -185,4 +186,16 @@ test("16MiB を超えたページの PNG は、JPEG にして出す", async () =
   assert.match(v.pngs[1], /p-2\.jpg$/);
   assert.match(v.pngs[0], /p-1\.png$/);
   assert.match(v.pngs[2], /p-3\.png$/);
+});
+
+test("大きなページと同じ組のふつうのページは、200 dpi のまま描く", async () => {
+  const pdfs = { "/d/mix.pdf": [[595, 842], [595, 842], [2384, 3370], [595, 842]] }; // A4・A4・A0・A4
+  const { v } = await open("/d/mix.pdf", pdfs);
+  const draws = state.log.filter((c) => isDraw(c[0], c.slice(1)));
+  const dpiOf = {};
+  for (const d of draws) for (const p of drawPages(d)) dpiOf[p] = drawDpi(d.slice(1));
+  assert.deepEqual([dpiOf[1], dpiOf[2], dpiOf[4]], [200, 200, 200]);
+  assert.ok(dpiOf[3] < 200 && (3370 * dpiOf[3]) / 72 <= 4096, `A0 のページが ${dpiOf[3]} dpi`);
+  assert.equal(v.pngs.filter(Boolean).length, 4);
+  assert.ok(Math.abs(v.sizes[2].w - 2384) < 2 && Math.abs(v.sizes[0].w - 595) < 2, JSON.stringify(v.sizes));
 });

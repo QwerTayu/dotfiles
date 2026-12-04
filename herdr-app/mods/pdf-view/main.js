@@ -196,11 +196,19 @@ export default class PdfView extends View {
         for (const from of order) {
           if (from >= n) continue;
           const to = Math.min(n, from + CHUNK); // [from, to)
-          const big = Math.max(...sizes.slice(from, to).map((s) => Math.max(s.w, s.h)));
-          const dpi = Math.max(1, Math.min(DPI, Math.floor((MAX_SIDE * 72) / big)));
-          const r = await exec(MUTOOL, ["draw", "-q", "-r", String(dpi), "-o", `${out}/p-%d.png`, file, `${from + 1}-${to}`], { timeout: 120000 });
-          if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
-          if (r.code !== 0) throw new Error(pdfError(r.stderr ?? "", "PDF を描けませんでした"));
+          // 細かさはページごとに決め、同じ細かさのページをまとめて描く（大きなページと同じ組のページまで粗くしない）
+          const dpiOf = {};
+          const groups = new Map(); // dpi -> ページ番号（1 から）の並び
+          for (let i = from; i < to; i++) {
+            const d = Math.max(1, Math.min(DPI, Math.floor((MAX_SIDE * 72) / Math.max(sizes[i].w, sizes[i].h))));
+            dpiOf[i] = d;
+            groups.set(d, [...(groups.get(d) ?? []), i + 1]);
+          }
+          for (const [d, pages] of groups) {
+            const r = await exec(MUTOOL, ["draw", "-q", "-r", String(d), "-o", `${out}/p-%d.png`, file, pages.join(",")], { timeout: 120000 });
+            if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
+            if (r.code !== 0) throw new Error(pdfError(r.stderr ?? "", "PDF を描けませんでした"));
+          }
           // 描いた PNG の大きさで、ページの縦横比を直す
           const names = [];
           for (let i = from; i < to; i++) names.push(`${out}/p-${i + 1}.png`);
@@ -211,7 +219,7 @@ export default class PdfView extends View {
             const p = block.match(/^(\S.*)\n/)?.[1];
             const i = Number(p?.match(/\/p-(\d+)\.png$/)?.[1]) - 1;
             const w = Number(block.match(/pixelWidth: (\d+)/)?.[1]), h = Number(block.match(/pixelHeight: (\d+)/)?.[1]);
-            if (i >= 0 && i < n && w && h) this.sizes[i] = { w: (w * 72) / dpi, h: (h * 72) / dpi };
+            if (i >= from && i < to && w && h) this.sizes[i] = { w: (w * 72) / dpiOf[i], h: (h * 72) / dpiOf[i] };
           }
           // 16MiB を超えた PNG（写真やスキャンの多いページ）は、JPEG にして出す
           const st = await exec("/usr/bin/stat", ["-f", "%z %N", ...names]);
