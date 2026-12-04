@@ -479,6 +479,16 @@ class TempPush(unittest.TestCase):
         self.assertTrue(self.asks(f"cd {self.tmp}/w && true & wait; git push origin main", hub))
         self.assertTrue(self.asks(f"cd {self.tmp}/w; eval 'cd {hub}'; git push", hub))
 
+    def test_pwd(self):
+        # $PWD は、フックを起動した場所ではなく、cd したあとのフォルダ
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PWD": self.tmp + "/w"}):
+            self.assertTrue(self.asks(f'cd {self.tmp}/hub && git -C "$PWD" push origin main', "/"))
+            r = guard.decide({"tool_name": "Bash", "cwd": "/", "tool_input": {"command": 'cd /Users/me/r && rm -r "$PWD/build"', "description": "x"}})
+            self.assertEqual(r[0], "ask")
+        self.assertFalse(self.asks(f'cd {self.tmp}/w && git -C "$PWD" push origin main', "/"))
+
     def test_branch_in_temp(self):
         # 一時の場所の試しのリポジトリでは、worktree にせずブランチを切ってよい
         self.assertIsNone(guard.check_branch("git switch -c feat", self.tmp + "/w"))

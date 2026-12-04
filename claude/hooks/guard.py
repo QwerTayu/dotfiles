@@ -202,7 +202,10 @@ class Shell:
             else:
                 m = NAME.match(s, i + 1)
                 name, self.i = m.group(0), m.end()
-            val = self.env.get(name, os.environ.get(name)) if NAME.fullmatch(name) else None
+            if name in ("PWD", "OLDPWD"):  # 環境変数の PWD は guard.py を起動した場所なので、読んできた cwd を使う
+                val = self.cwd if name == "PWD" and self.is_sure() else None
+            else:
+                val = self.env.get(name, os.environ.get(name)) if NAME.fullmatch(name) else None
             if val is None:
                 self.put(s[i:self.i], in_quote)
             elif in_quote or not re.search(r"\s", val):
