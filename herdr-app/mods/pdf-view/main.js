@@ -15,7 +15,9 @@ import { props, watchFolder, pickFiles, exec, appHome, theme, settings, closeOve
 const CACHE_REL = "cache/pdf-view"; // image() は ~/.config/herdr-app からの相対パスで読む
 const MUTOOL = "/opt/homebrew/bin/mutool"; // Brewfile の mupdf-tools
 const DPI = 200; // 描く細かさ。幅 1000px ほどで出しても、Retina でぼやけない
-// 描いた PNG の長い辺の上限（px）。これより大きい画像は image() で真っ白になったので、大きなページ（ポスターなど）は細かさを下げて描く
+// image() は 16MiB を超えるファイルを描かない（真っ白になる）。描いたページの PNG がこれを超えたら、JPEG にして出す。
+// 大きなページ（ポスターなど）は PNG が大きくなりやすいので、長い辺が MAX_SIDE（px）を超えない細かさで描く
+const MAX_BYTES = 16 * 1024 * 1024 - 64 * 1024;
 const MAX_SIDE = 4096;
 const CHUNK = 8; // 一度に描くページ数。描けたぶんから出す
 const HEADER_H = 34;
@@ -211,7 +213,15 @@ export default class PdfView extends View {
             const w = Number(block.match(/pixelWidth: (\d+)/)?.[1]), h = Number(block.match(/pixelHeight: (\d+)/)?.[1]);
             if (i >= 0 && i < n && w && h) this.sizes[i] = { w: (w * 72) / dpi, h: (h * 72) / dpi };
           }
-          for (let i = from; i < to; i++) this.pngs[i] = `${rel}/p-${i + 1}.png`;
+          // 16MiB を超えた PNG（写真やスキャンの多いページ）は、JPEG にして出す
+          const st = await exec("/usr/bin/stat", ["-f", "%z %N", ...names]);
+          const heavy = new Set(st.stdout.split("\n").filter((l) => Number(l.split(" ")[0]) > MAX_BYTES).map((l) => l.slice(l.indexOf(" ") + 1)));
+          for (const png of heavy) {
+            const j = await exec("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "90", png, "--out", png.replace(/\.png$/, ".jpg")], { timeout: 60000 });
+            if (j.code !== 0) throw new Error(j.stderr.trim() || "ページを JPEG にできませんでした");
+          }
+          if (stale()) { exec("/bin/rm", ["-rf", out]); return; }
+          for (let i = from; i < to; i++) this.pngs[i] = `${rel}/p-${i + 1}.${heavy.has(`${out}/p-${i + 1}.png`) ? "jpg" : "png"}`;
           this.done += to - from;
           cx.notify();
         }

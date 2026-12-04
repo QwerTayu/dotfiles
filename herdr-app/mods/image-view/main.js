@@ -15,9 +15,9 @@ const CACHE_REL = "cache/image-view";
 // そのまま描ける形式。ほか（HEIC・TIFF・AVIF・BMP・ICO）は sips で PNG にしてから描く
 const NATIVE = /\.(png|jpe?g|gif|webp|svg)$/i;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
-// 表示に使う画像の長い辺の上限（px）。6016x6016 の画像を image() に渡すと真っ白になったので、これより大きいものは縮めた PNG を出す。
-// 倍率や見出しの大きさは、元の画像の大きさで数える
-const MAX_SIDE = 4096;
+// image() は 16MiB を超えるファイルを描かない（真っ白になる。2400x2400 で 17.3MB の PNG は描けず、2300x2300 で 15.9MB は描けた）。
+// これより大きい画像は、表示用に小さくしたものを出す。倍率や見出しの大きさは、元の画像の大きさで数える
+const MAX_BYTES = 16 * 1024 * 1024 - 64 * 1024;
 const HEADER_H = 34;
 const PAD = 16; // 画像のまわりの余白（px）
 const ZOOM_MIN = 0.05, ZOOM_MAX = 16;
@@ -143,12 +143,10 @@ export default class ImageView extends View {
           h = Number(size.stdout.match(/pixelHeight: (\d+)/)?.[1]) || 0;
         }
         let path = rel, scaled = false;
-        if (ext !== "svg" && Math.max(w, h) > MAX_SIDE) {
-          const small = `${CACHE_REL}/${Date.now()}-${seq}-s.png`;
-          const z = await exec("/usr/bin/sips", ["-Z", String(MAX_SIDE), "-s", "format", "png", dest, "--out", `${appHome()}/${small}`], { timeout: 60000 });
+        const destBytes = native ? Number(bytes) : Number((await exec("/usr/bin/stat", ["-f", "%z", dest])).stdout.trim());
+        if (ext !== "svg" && destBytes > MAX_BYTES) {
+          path = await this.shrink(dest, Math.max(w, h), seq);
           exec("/bin/rm", ["-f", dest]);
-          if (z.code !== 0) throw new Error(z.stderr.trim() || "画像を縮められませんでした");
-          path = small;
           scaled = true;
         }
         if (seq !== this.seq || file !== this.file) { exec("/bin/rm", ["-f", `${appHome()}/${path}`]); return; }
@@ -165,6 +163,23 @@ export default class ImageView extends View {
         if (seq === this.seq) { this.loading = false; cx.notify(); }
       }
     });
+  }
+
+  // 16MiB を超える画像を、表示用に小さくする。透過がなければ同じ縦横の JPEG（品質 90）にし、透過があれば PNG のまま縦横を縮める。
+  // それでも大きければ、縦横を 3/4 ずつ縮めて、収まるまで繰り返す。返すのは ~/.config/herdr-app からの相対パス
+  async shrink(src, side, seq) {
+    const alpha = /hasAlpha: yes/.test((await exec("/usr/bin/sips", ["-g", "hasAlpha", src])).stdout);
+    for (let k = 0; k < 8 && side >= 16; k++, side = Math.floor((side * 3) / 4)) {
+      const rel = `${CACHE_REL}/${Date.now()}-${seq}-s${k}.${alpha ? "png" : "jpg"}`;
+      const out = `${appHome()}/${rel}`;
+      const format = alpha ? ["-s", "format", "png"] : ["-s", "format", "jpeg", "-s", "formatOptions", "90"];
+      const r = await exec("/usr/bin/sips", ["-Z", String(side), ...format, src, "--out", out], { timeout: 60000 });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || "画像を縮められませんでした");
+      const size = Number((await exec("/usr/bin/stat", ["-f", "%z", out])).stdout.trim());
+      if (size <= MAX_BYTES) return rel;
+      exec("/bin/rm", ["-f", out]);
+    }
+    throw new Error("画像を表示できる大きさ（16MB）まで小さくできませんでした");
   }
 
   // 同じフォルダの画像を名前順（数字は数として）に並べる
@@ -235,7 +250,7 @@ export default class ImageView extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
     const zoom = this.zoom ?? this.fitZoom();
     const index = this.siblings.indexOf(this.file);
-    const info = this.img ? `${this.img.known ? `${this.img.w}×${this.img.h}` : "size ?"} · ${human(this.img.bytes)}${this.img.scaled ? ` · ${MAX_SIDE}px に縮めて表示` : ""}` : "";
+    const info = this.img ? `${this.img.known ? `${this.img.w}×${this.img.h}` : "size ?"} · ${human(this.img.bytes)}${this.img.scaled ? " · 16MB を超えるので小さくして表示" : ""}` : "";
 
     const header = h_flex().h(HEADER_H).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(div().flex_none().max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "Image View"))

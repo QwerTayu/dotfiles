@@ -12,11 +12,13 @@ const drawRange = (args) => args.at(-1).split("-").map(Number); // "9-16" -> [9,
 const drawDpi = (args) => Number(args[args.indexOf("-r") + 1]);
 
 // pdfs: パス -> ページの大きさの配列。hold(cmd, args) が true を返す呼び出しは、g に止めておく
-function handler(pdfs, { g, hold = () => false, pages } = {}) {
+// bytesOf(path): 描いた PNG のファイルの大きさ（既定は 1MB）
+function handler(pdfs, { g, hold = () => false, pages, bytesOf = () => 1024 * 1024 } = {}) {
   return async (cmd, args) => {
     if (g && hold(cmd, args)) return g.hold(cmd, args);
     const name = cmd.split("/").pop();
     if (name === "realpath") return ok(`${args[0]}\n`);
+    if (name === "stat" && args[1] === "%z %N") return ok(args.slice(2).map((p) => `${bytesOf(p)} ${p}`).join("\n") + "\n");
     if (name === "stat") return ok("1.5\n");
     if (name === "mutool" && args[0] === "pages") return pages ? pages(args[1]) : ok(pagesXml(pdfs[args[1]]));
     if (name === "mutool" && args[0] === "draw") return ok();
@@ -173,4 +175,14 @@ test("開いている間は、使っているフォルダを定期的に touch �
   const touch = state.log.find((c) => c[0] === "/usr/bin/touch");
   assert.ok(touch, "touch していない");
   assert.ok(touch.includes(`/H/.config/herdr-app/${v.dir}`));
+});
+
+test("16MiB を超えたページの PNG は、JPEG にして出す", async () => {
+  const pdfs = { "/d/scan.pdf": a4(3) };
+  const { v } = await open("/d/scan.pdf", pdfs, { bytesOf: (p) => (p.endsWith("/p-2.png") ? 20 * 1024 * 1024 : 1024 * 1024) });
+  const jpg = state.log.find((c) => isSips(c[0]) && c.includes("jpeg"));
+  assert.ok(jpg && jpg.some((a) => a.endsWith("/p-2.png")), "2 ページ目を JPEG にしていない");
+  assert.match(v.pngs[1], /p-2\.jpg$/);
+  assert.match(v.pngs[0], /p-1\.png$/);
+  assert.match(v.pngs[2], /p-3\.png$/);
 });

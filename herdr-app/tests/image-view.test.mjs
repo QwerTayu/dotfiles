@@ -4,20 +4,23 @@ import { state, reset } from "herdr";
 import { ok, tick, makeCx } from "./helpers.mjs";
 import ImageView from "../mods/image-view/main.js";
 
-// 画像の大きさ（sips -g の答え）をファイルごとに決めて、image-view の exec に答える
-function handler({ sizes = {}, files = ["a.png"] } = {}) {
+// 画像の大きさ（sips -g の答え）とファイルの大きさ（stat -f %z の答え）を決めて、image-view の exec に答える。
+// px: 元の画像の縦横。bytes: 元のファイルの大きさ。out(path): sips で作ったファイルの大きさ。alpha: 透過があるか
+const MB = 1024 * 1024;
+function handler({ files = ["a.png"], px = [800, 600], bytes = 1000, out = () => MB, alpha = false } = {}) {
   return async (cmd, args) => {
     const name = cmd.split("/").pop();
     if (name === "realpath") return ok(`${args[0]}\n`);
     if (name === "ls") return ok(files.join("\n") + "\n");
-    if (name === "stat") return ok(args[1] === "%z %Fm" ? "1000 1.5\n" : "1.5\n");
-    if (name === "sips" && args[0] === "-g") {
-      const [w, h] = sizes[args.at(-1)] ?? [800, 600];
-      return ok(`${args.at(-1)}\n  pixelWidth: ${w}\n  pixelHeight: ${h}\n`);
-    }
+    if (name === "stat" && args[1] === "%z %Fm") return ok(`${bytes} 1.5\n`);
+    if (name === "stat" && args[1] === "%z") return ok(`${/-s\d+\./.test(args[2]) ? out(args[2]) : bytes}\n`);
+    if (name === "stat") return ok("1.5\n");
+    if (name === "sips" && args[0] === "-g" && args[1] === "hasAlpha") return ok(`${args[2]}\n  hasAlpha: ${alpha ? "yes" : "no"}\n`);
+    if (name === "sips" && args[0] === "-g") return ok(`${args.at(-1)}\n  pixelWidth: ${px[0]}\n  pixelHeight: ${px[1]}\n`);
     return ok();
   };
 }
+const resizes = () => state.log.filter((c) => c[0].endsWith("sips") && c.includes("-Z"));
 
 async function open(file, opts) {
   reset(handler(opts), { file });
@@ -28,23 +31,31 @@ async function open(file, opts) {
   return { v, cx };
 }
 
-test("大きな画像は、表示用に縮めた PNG を出す（元の大きさは覚えておく）", async () => {
-  // 6016x6016 の画像は、そのまま image() に渡すと真っ白になった
-  const { v } = await open("/d/big.jpg", { sizes: new Proxy({}, { get: (_t, p) => (String(p).includes("-s.png") ? [4096, 4096] : [6016, 6016]) }), files: ["big.jpg"] });
-  const resize = state.log.find((c) => c[0].endsWith("sips") && c.includes("-Z"));
-  assert.ok(resize, "sips -Z で縮めていない");
-  assert.equal(resize[resize.indexOf("-Z") + 1], "4096");
-  assert.match(v.img.path, /-s\.png$/);
+test("16MiB を超える画像は、表示用に JPEG にして出す（元の大きさは覚えておく）", async () => {
+  // 16MiB を超えるファイルは、image() に渡すと真っ白になった
+  const { v } = await open("/d/big.jpg", { files: ["big.jpg"], px: [6016, 6016], bytes: 20 * MB, out: () => 5 * MB });
+  const r = resizes();
+  assert.equal(r.length, 1, "sips で小さくしていない");
+  assert.equal(r[0][r[0].indexOf("-Z") + 1], "6016"); // 縦横はそのまま
+  assert.ok(r[0].includes("jpeg"));
+  assert.match(v.img.path, /-s0\.jpg$/);
   assert.equal(v.img.w, 6016);
-  assert.equal(v.img.h, 6016);
   assert.equal(v.img.scaled, true);
   v.render(makeCx());
 });
 
-test("4096 以下の画像は縮めない", async () => {
-  const { v } = await open("/d/small.png", { sizes: new Proxy({}, { get: () => [4096, 2000] }), files: ["small.png"] });
-  assert.ok(!state.log.some((c) => c[0].endsWith("sips") && c.includes("-Z")));
-  assert.doesNotMatch(v.img.path, /-s\.png$/);
+test("透過のある画像は PNG のまま、収まるまで縦横を縮める", async () => {
+  const { v } = await open("/d/big.png", { files: ["big.png"], px: [4096, 4096], bytes: 30 * MB, alpha: true, out: (p) => (p.includes("-s0.") ? 20 * MB : 10 * MB) });
+  const r = resizes();
+  assert.deepEqual(r.map((c) => c[c.indexOf("-Z") + 1]), ["4096", "3072"]);
+  assert.ok(r.every((c) => c.includes("png")));
+  assert.match(v.img.path, /-s1\.png$/);
+});
+
+test("16MiB 以下の画像は、縦横が大きくても小さくしない", async () => {
+  const { v } = await open("/d/wide.png", { files: ["wide.png"], px: [6016, 6016], bytes: 15 * MB });
+  assert.equal(resizes().length, 0);
+  assert.equal(v.img.scaled, false);
 });
 
 test("隠しファイルの画像を開いても、めくりの位置が崩れない", async () => {
