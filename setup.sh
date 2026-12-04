@@ -24,6 +24,13 @@ link vscode/snippets                 "Library/Application Support/Code/User/snip
 link claude/settings.json            .claude/settings.json
 link claude/CLAUDE.md                .claude/CLAUDE.md
 link claude/statusline.sh            .claude/statusline.sh
+# Antigravity CLI（agy）に、Claude Code と同じ決まりを読ませる入口（本体は CLAUDE.md・dotfiles-private・task-management-data のファイル）
+link antigravity/rules/00-common.md          .gemini/config/rules/00-common.md
+link antigravity/rules/10-environment.md     .gemini/config/rules/10-environment.md
+link antigravity/rules/20-preferences.md     .gemini/config/rules/20-preferences.md
+link antigravity/rules/30-mistakes.md        .gemini/config/rules/30-mistakes.md
+link antigravity/rules/40-records.md         .gemini/config/rules/40-records.md
+link antigravity/rules/50-worklog.md         .gemini/config/rules/50-worklog.md
 # Herdr アプリは、自分で書くファイルだけをリンクする（同じフォルダに状態のファイルが溜まるため）
 link herdr-app/settings.json         .config/herdr-app/settings.json
 link herdr-app/themes/dark-modern.json .config/herdr-app/themes/dark-modern.json
