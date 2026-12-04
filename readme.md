@@ -40,6 +40,8 @@ dotfiles/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧
+├── agents/
+│   └── gemini-rules/       → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path) の 1 行。Slack・pstack の決まりは読ませず、工数は agy では記録しない）
 ├── herdr/
 │   └── readme.md           Herdr アプリの space とタブの分け方（TUI のころの設定はブランチ herdr-tui に残してある）
 ├── herdr-app/
