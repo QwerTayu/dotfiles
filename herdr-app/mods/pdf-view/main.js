@@ -156,8 +156,11 @@ export default class PdfView extends View {
         const st = await exec("/usr/bin/stat", ["-f", "%Fm", file]);
         if (st.code !== 0) throw new Error(`ファイルがありません: ${file}`);
         const mtime = st.stdout.trim();
-        const info = await exec(MUTOOL, ["pages", file]).catch((e) => ({ code: 127, stderr: String(e) }));
-        if (info.code === 127) throw new Error("mutool がありません（brew install mupdf-tools）");
+        // exec は、コマンドがないときのほか、時間切れでも reject する。入れ方を案内するのは、mutool のファイルがないときだけ
+        const info = await exec(MUTOOL, ["pages", file]).catch(async (e) => {
+          const there = await exec("/bin/test", ["-x", MUTOOL]).catch(() => ({ code: 1 }));
+          throw new Error(there.code === 0 ? `PDF を読めませんでした: ${e.message ?? e}` : "mutool がありません（brew install mupdf-tools）");
+        });
         const sizes = parsePages(info.stdout);
         if (!sizes.length) throw new Error(pdfError(info.stderr ?? "", "PDF を読めませんでした"));
         if (stale()) return;

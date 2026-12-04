@@ -131,3 +131,21 @@ test("壊れた PDF は、warning を除いたメッセージを出す", async (
   assert.match(v.error, /cannot find startxref/);
   assert.doesNotMatch(v.error, /warning/);
 });
+
+test("mutool が時間切れになったときは、入れ方を案内しない", async () => {
+  const { v } = await open("/d/slow.pdf", {}, { pages: () => { throw new Error("timed out after 30000ms"); } });
+  assert.match(v.error, /timed out/);
+  assert.doesNotMatch(v.error, /mutool がありません/);
+});
+
+test("mutool が入っていないときは、入れ方を案内する", async () => {
+  reset(async (cmd, args) => {
+    if (cmd.endsWith("mutool")) throw new Error("spawn ENOENT");
+    if (cmd === "/bin/test") return fail("", 1);
+    return handler({})(cmd, args);
+  }, { file: "/d/x.pdf" });
+  const v = new PdfView();
+  v.init({}, makeCx());
+  await tick();
+  assert.match(v.error, /mutool がありません（brew install mupdf-tools）/);
+});
