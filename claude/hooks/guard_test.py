@@ -679,6 +679,11 @@ class TempPush(unittest.TestCase):
         # 同じコマンドの中で送り先を変えうるときは聞く
         w = self.tmp + "/w"
         self.assertTrue(self.asks("git remote set-url origin https://github.com/a/b.git; git push origin main", w))
+        # サブフォルダで送り先を変えても、リポジトリ全体に効く
+        import os
+        os.makedirs(w + "/sub", exist_ok=True)
+        self.assertTrue(self.asks("cd sub && git remote set-url origin https://github.com/a/b.git && cd .. && git push origin main", w))
+        self.assertTrue(self.asks(f"git -C {w}/sub remote set-url origin https://github.com/a/b.git; git push origin main", w))
         self.assertTrue(self.asks("git config remote.origin.pushurl https://github.com/a/b.git; git push origin main", w))
         self.assertTrue(self.asks("git -c remote.origin.url=https://github.com/a/b.git push origin main", w))
         self.assertTrue(self.asks(f"GIT_DIR={self.tmp}/hub/.git git push origin main", w))

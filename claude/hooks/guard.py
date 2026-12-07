@@ -669,7 +669,9 @@ class Shell:
         elif sub == "remote" and args:
             pos = positional(args[1:], "tm")
             if args[0] in ("add", "set-url") and len(pos) >= 2:
-                r.remotes.append((path, pos[0], pos[1]))
+                # サブフォルダで打っても、リポジトリ全体の設定が変わる（PR #17 のレビューの R5）
+                top = git_out(path, "rev-parse", "--show-toplevel") if self.exists(path) and path not in r.created else None
+                r.remotes.append((top or path, pos[0], pos[1]))
             elif args[0] in ("add", "set-url", "rename"):
                 r.tainted = True
         elif sub == "config" and re.search(r"url|remote|push|include", " ".join(args), re.I):
@@ -1049,8 +1051,8 @@ def push_urls(sh: Shell, c: Cmd) -> list[tuple[str, str]] | None:
     if remote and ("/" in remote or ":" in remote or remote.startswith(".")):
         urls = [(remote, path)]
     else:
-        urls = [(u, d) for d, n, u in sh.remotes if d == path and remote in (None, n)]
         top = git_out(path, "rev-parse", "--show-toplevel") or path
+        urls = [(u, d) for d, n, u in sh.remotes if d in (path, top) and remote in (None, n)]
         names = [remote] if remote else (git_out(path, "remote") or "").split()
         for n in names:
             urls += [(u, top) for u in (git_out(path, "remote", "get-url", "--push", "--all", n) or "").splitlines()]
