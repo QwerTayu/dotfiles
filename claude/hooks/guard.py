@@ -46,6 +46,7 @@ class Cmd:
         self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
         self.name = os.path.basename(words[0])
         self.xargs = False  # xargs から動く：引数は標準入力から来る
+        self.wrapped = False  # timeout・nohup などの前置きが付いている
         self.there = False  # cwd が今あるか、同じコマンドの中で作る
 
 
@@ -137,6 +138,7 @@ class Shell:
             self.called: set[str] = set()
             self.mute = 0                    # 関数の定義を読んでいる間は、動くコマンドに数えない
             self.written: set[str] = set()   # > で書き込むファイル
+            self.reads: set[str] = set()     # < で読むファイル
             self.opaque = False              # 中身を読めないコマンドがある（$f や、パイプで渡した bash など）
         else:
             self.root, self.env, self.nest = parent.root, dict(parent.env), parent.nest + 1
@@ -175,8 +177,10 @@ class Shell:
                 self.pending.append((text, self.redir == "<<-", q is not None, self.holder))
             elif self.redir == "<<<":
                 self.holder["here"] = text
-            elif ">" in self.redir:
+            elif ">" in self.redir and not (self.redir.endswith("&") and re.fullmatch(r"\d+|-", text)):  # 2>&1 は書き込みではない
                 self.root.written.add(os.path.normpath(os.path.join(self.cwd, text)))
+            elif self.redir in ("<", "<>"):
+                self.root.reads.add(os.path.normpath(os.path.join(self.cwd, text)))
             self.redir = None
         else:
             self.words.append((text, q))
@@ -539,6 +543,7 @@ class Shell:
         texts = unwrap(list(raw), env)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
         c.there = self.exists(self.cwd)
+        c.wrapped = len(texts) != len(raw)
         c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
         if texts[0] in self.root.funcs and texts[0] not in self.calls:
             self.root.called.add(texts[0])
@@ -664,7 +669,9 @@ class Shell:
         elif sub == "remote" and args:
             pos = positional(args[1:], "tm")
             if args[0] in ("add", "set-url") and len(pos) >= 2:
-                r.remotes.append((path, pos[0], pos[1]))
+                # サブフォルダで打っても、リポジトリ全体の設定が変わる（PR #17 のレビューの R5）
+                top = git_out(path, "rev-parse", "--show-toplevel") if self.exists(path) and path not in r.created else None
+                r.remotes.append((top or path, pos[0], pos[1]))
             elif args[0] in ("add", "set-url", "rename"):
                 r.tainted = True
         elif sub == "config" and re.search(r"url|remote|push|include", " ".join(args), re.I):
@@ -1029,28 +1036,153 @@ def push_args(args: list[str]) -> tuple[list[str], set[str]]:
     return (pos or ([repo] if repo else [])), flags
 
 
-def stays_in_temp(sh: Shell, c: Cmd) -> bool:
-    """push の送り先が、全部一時の場所の中のリポジトリか。打つ場所ではなく送り先で見る（/tmp に clone しても GitHub に届く）。
-    リポジトリをこのコマンドの中で作るときは、git remote add と git clone の引数を読む。少しでも読み取れなければ False。"""
+def push_urls(sh: Shell, c: Cmd) -> list[tuple[str, str]] | None:
+    """push の送り先の (URL, 相対パスの基点) の一覧。送り先が変わりうる・読み取れないときは None。
+    リポジトリをこのコマンドの中で作るときは、git remote add と git clone の引数を読む。"""
     path, _, args, opts = git_parts(c)
     if sh.tainted or "$" in path or any(k.startswith(("GIT_DIR", "GIT_CONFIG", "GIT_COMMON", "GIT_WORK")) for k in c.env):
-        return False
+        return None
     if any(o != "-C" and opts[k - 1:k] != ["-C"] and o != "--no-pager" for k, o in enumerate(opts)):
-        return False  # -c や --git-dir で、送り先が変わりうる
+        return None  # -c や --git-dir で、送り先が変わりうる
     if not git_sure(c):
-        return False  # cd が失敗すると、元のフォルダのリポジトリから送る
+        return None  # cd が失敗すると、元のフォルダのリポジトリから送る
     pos, _ = push_args(args)
     remote = pos[0] if pos else None
     if remote and ("/" in remote or ":" in remote or remote.startswith(".")):
         urls = [(remote, path)]
     else:
-        urls = [(u, d) for d, n, u in sh.remotes if d == path and remote in (None, n)]
         top = git_out(path, "rev-parse", "--show-toplevel") or path
+        urls = [(u, d) for d, n, u in sh.remotes if d in (path, top) and remote in (None, n)]
         names = [remote] if remote else (git_out(path, "remote") or "").split()
         for n in names:
             urls += [(u, top) for u in (git_out(path, "remote", "get-url", "--push", "--all", n) or "").splitlines()]
+    return urls or None
+
+
+def stays_in_temp(sh: Shell, c: Cmd) -> bool:
+    """push の送り先が、全部一時の場所の中のリポジトリか。打つ場所ではなく送り先で見る（/tmp に clone しても GitHub に届く）。"""
+    urls = push_urls(sh, c)
     return bool(urls) and all(
         is_local(u) and in_temp(os.path.realpath(os.path.join(base, re.sub(r"^file://", "", u)))) for u, base in urls)
+
+
+# 確認なしで push してよいリポジトリ：(手元のフォルダ, 送り先の URL)。工数や作業ログを、ほかのセッションも頻繁に書くため（2026-12-07）
+TRUSTED_PUSH = [(os.path.expanduser("~/Documents/task-management-data"),
+                 re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)QwerTayu/task-management-data(?:\.git)?/?"))]
+
+
+def trusted_root(path: str) -> str | None:
+    """path が、確認なしで push してよいリポジトリの中なら、その手元のフォルダ。"""
+    common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return None
+    root = os.path.realpath(os.path.dirname(common) if common.endswith("/.git") else common)
+    return next((root for r, _ in TRUSTED_PUSH if root == os.path.realpath(r)), None)
+
+
+def trusted_push(sh: Shell, c: Cmd) -> bool:
+    """このリポジトリから、決めた送り先の main へのふつうの push か。決めた書き方だけを許す（PR #17 のレビュー）。"""
+    path, sub, args, opts = git_parts(c)
+    if sub != "push" or not plain_git(c):
+        return False
+    pos, flags = push_args(args)
+    if not flags <= {"-q", "--quiet", "-u", "--set-upstream", "-v", "--verbose", "--porcelain", "--no-progress"}:
+        return False  # 省略形（--dele・--mirr・--tag）も、許すものに入らないので外れる
+    if [p for p in args if not p.startswith("-")] != pos or pos not in ([], ["origin"], *[["origin", r] for r in ("main", "HEAD", "HEAD:main", "main:main")]):
+        return False
+    root, urls = trusted_root(path), push_urls(sh, c)
+    pattern = next((p for r, p in TRUSTED_PUSH if os.path.realpath(r) == root), None)
+    if not root or not urls or (pos == [] and git_out(path, "branch", "--show-current") != "main"):
+        return False
+    return all(pattern.fullmatch(u) for u, _ in urls)
+
+
+def plain_git(c: Cmd) -> bool:
+    """前置き・環境変数・git 自体のオプション（-C のほか）・パス付きの名前・xargs のない git か。"""
+    _, _, _, opts = git_parts(c)
+    extra = [o for k, o in enumerate(opts) if o not in ("-C", "--no-pager") and opts[k - 1:k] != ["-C"]]
+    return c.words[0] == "git" and not c.xargs and not c.wrapped and not extra and all(v == "$" + k for k, v in c.env.items())
+
+
+SAFE_GIT = {  # 確認なしで許すリポジトリの中で、push と一緒に打ってよい git。値は、許すオプション
+    "pull": {"-q", "--quiet", "--rebase", "-r", "--autostash", "--ff-only", "--no-edit"},
+    "fetch": {"-q", "--quiet", "--prune"},
+    "status": {"-s", "-b", "-sb", "--short", "--branch", "--porcelain"},
+    "add": {"-A", "-u", "--all", "--update"},
+    "commit": {"-q", "--quiet", "-a", "--all", "-m", "-F", "--message", "--file", "--allow-empty"},
+    "log": {"--oneline", "--stat", "--no-decorate", "-n"},
+    "rev-parse": {"--show-toplevel", "--short", "--abbrev-ref", "HEAD", "--verify", "-q"},
+}
+SAFE_TOOLS = {"cd", "echo", "printf", "true", ":", "sleep", "break", "continue", "tail", "head", "wc", "cat", "grep"}
+
+
+def safe_companion(sh: Shell, c: Cmd, root: str) -> bool:
+    """push と一緒に打ってよいコマンドか。ファイルを読み書きせず、ほかのリポジトリにも触らないもの。"""
+    if c.xargs or c.wrapped or "/" in c.words[0] or any(v != "$" + k for k, v in c.env.items()):
+        return False
+    args = c.words[1:]
+    if c.name == "git":
+        path, sub, gargs, _ = git_parts(c)
+        allowed = SAFE_GIT.get(sub)
+        if allowed is None or not plain_git(c) or not git_sure(c) or trusted_root(path) != root:
+            return False
+        gargs = [p for a in gargs for p in (["-" + ch for ch in a[1:]] if re.fullmatch(r"-[qam]{2,}", a) else [a])]  # -qam を -q -a -m に
+        i = 0
+        while i < len(gargs):
+            a = gargs[i]
+            i += 1
+            if a == "--":
+                continue
+            if a.startswith("-"):
+                name = a.split("=", 1)[0]
+                if not (name in allowed or re.fullmatch(r"-\d+", a) or (sub == "log" and re.fullmatch(r"--(?:format|pretty)=[^\n]*", a))):
+                    return False
+                if name in ("-m", "-F", "--message", "--file", "-n") and "=" not in a:
+                    val = gargs[i] if i < len(gargs) else ""
+                    i += 1
+                    if name in ("-F", "--file") and val != "-" and not inside(os.path.join(path, val), root):
+                        return False
+            elif sub in ("add", "commit"):
+                if not inside(os.path.join(path, a), root):
+                    return False
+            elif sub == "log":
+                if not re.fullmatch(r"[\w./^~-]*\.\.[\w./^~-]*|HEAD|origin/main", a):
+                    return False
+            elif sub in ("pull", "fetch"):
+                if a not in ("origin", "main"):
+                    return False
+            elif sub != "rev-parse":
+                return False
+        return True
+    if c.name == "cd":
+        return len(args) == 1 and inside(os.path.join(c.cwd, args[0]) if not os.path.isabs(args[0]) else args[0], root)
+    if c.name in ("tail", "head", "wc", "cat"):  # パイプの受け手としてだけ（ファイルを読まない）
+        return all(re.fullmatch(r"-(?:\d+|[nqlwcm]+)", a) or (a.isdigit() and args[k - 1:k] == ["-n"]) for k, a in enumerate(args))
+    if c.name == "grep":
+        pos = [a for a in args if not a.startswith("-")]
+        return len(pos) <= 1 and all(re.fullmatch(r"-[ivcqEFxwn]+", a) for a in args if a.startswith("-"))
+    if c.name == "sleep":
+        return all(re.fullmatch(r"\d+(?:\.\d+)?", a) for a in args)
+    return c.name in SAFE_TOOLS
+
+
+def inside(p: str, root: str) -> bool:
+    p = os.path.realpath(p)
+    return p == root or p.startswith(root.rstrip("/") + "/")
+
+
+def allow_trusted(cmd: str, cwd: str) -> str | None:
+    """push が全部、確認なしでよいリポジトリへのふつうの push で、ほかのコマンドも決めた形だけなら、その説明を返す。"""
+    sh = parse(cmd, cwd)
+    if not sh or sh.opaque or sh.funcs or sh.tainted or sh.reads or not sh.written <= {"/dev/null"}:
+        return None
+    pushes = [c for c in sh.cmds if c.name == "git" and git_parts(c)[1] == "push"]
+    if not pushes or not all(trusted_push(sh, c) for c in pushes):
+        return None
+    root = trusted_root(git_parts(pushes[0])[0])
+    if not all(c in pushes or safe_companion(sh, c, root) for c in sh.cmds):
+        return None
+    return f"確認なしで push してよいリポジトリ（task-management-data）への push（{len(pushes)} 回）"
 
 
 CURRENT = re.compile(r"\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\s*\)")
@@ -1067,7 +1199,7 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
         if sub != "push":
             before += [sub] if sub in MAKES_COMMITS else []
             continue
-        if skip_temp and stays_in_temp(sh, c):
+        if skip_temp and (stays_in_temp(sh, c) or trusted_push(sh, c)):
             continue
         note = "。くり返しの中なので、何回も動く" if c.loop else ""
         common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -1462,6 +1594,9 @@ def decide(d: dict) -> tuple[str, str] | None:
         if asks:
             r = needs_description(inp)
             return ("deny", r) if r else ("ask", "\n  ".join(asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd))
+        r = allow_trusted(cmd, cwd)
+        if r:
+            return "allow", r  # auto モードの判断でも止めず、確認の画面も出さない
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)
