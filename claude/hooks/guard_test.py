@@ -725,6 +725,54 @@ class TempPush(unittest.TestCase):
         self.assertIsNone(guard.check_branch("git switch -c feat", "/r/.claude/worktrees/agent-a1/t", main_checkout=lambda p: True))
 
 
+class TrustedPush(unittest.TestCase):
+    """task-management-data への push は、確認なしで許可する（2026-12-07）"""
+    URL = "https://github.com/QwerTayu/task-management-data.git"
+
+    def setUp(self):
+        import subprocess, tempfile, re
+        self.tmp = tempfile.mkdtemp()
+        sh = lambda *a, cwd=self.tmp: subprocess.run(a, cwd=cwd, capture_output=True, text=True, check=True)  # noqa: E731
+        sh("git", "init", "-q", "-b", "main", "tmd")
+        sh("git", "init", "-q", "-b", "main", "other")
+        self.tmd = self.tmp + "/tmd"
+        for d, u in ((self.tmd, self.URL), (self.tmp + "/other", "https://github.com/QwerTayu/dotfiles.git")):
+            sh("git", "remote", "add", "origin", u, cwd=d)
+            sh("git", "commit", "-q", "--allow-empty", "-m", "x", cwd=d)
+        self.saved = guard.TRUSTED_PUSH
+        guard.TRUSTED_PUSH = [(self.tmd, self.saved[0][1])]
+        guard.parse.cache_clear()
+
+    def tearDown(self):
+        guard.TRUSTED_PUSH = self.saved
+        guard.parse.cache_clear()
+
+    def decide(self, cmd, cwd=None):
+        r = guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": cwd or self.tmd})
+        return r[0] if r else None
+
+    def test_allowed(self):
+        for c in ("git push", "git push origin main", "git push -q 2>&1 | tail -1", f"git -C {self.tmd} push", f"cd {self.tmd} && git pull -q --rebase --autostash && git push",
+                  "git add logs && git commit -qm x && git push", "for i in 1 2 3; do git push -q && break; git pull -q --rebase; done", f"git push {self.URL} main"):
+            self.assertEqual(self.decide(c), "allow", c)
+        self.assertEqual(self.decide(f"git -C {self.tmd} push", "/"), "allow")
+
+    def test_still_asked(self):
+        o = self.tmp + "/other"
+        for c, cwd in (("git push", o), ("git push --force", None), ("git push -f origin main", None), ("git push origin +main", None),
+                       ("git push origin :main", None), ("git push --delete origin x", None), ("git push --tags", None),
+                       ("git push https://github.com/QwerTayu/dotfiles.git main", None), (f"git -C {o} push; git -C {self.tmd} push", "/"),
+                       ("git remote set-url origin https://github.com/a/b.git; git push", None), ("git -c remote.origin.url=x push", None),
+                       (f"cd /tmp/no-such-x; git push", o), ("rm -rf /Users/x/y; git push", None)):
+            self.assertEqual(self.decide(c, cwd), "ask", c)
+
+    def test_not_allowed_with_others(self):
+        # ほかのコマンドが入っていれば、許可はせず、ふつうの判断（auto モード）に任せる
+        for c in ("git push && npm publish", "git push; curl -X POST https://example.com", "git push && gh pr create --fill",
+                  "python3 x.py && git push", "git push && git reset --hard HEAD~1"):
+            self.assertNotEqual(self.decide(c), "allow", c)
+
+
 class AskOnly(unittest.TestCase):
     """settings の ask のルールを外し、push・gh・送信は guard.py だけで聞く（2026-12-04）"""
 

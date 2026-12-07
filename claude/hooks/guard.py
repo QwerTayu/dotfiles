@@ -1029,16 +1029,16 @@ def push_args(args: list[str]) -> tuple[list[str], set[str]]:
     return (pos or ([repo] if repo else [])), flags
 
 
-def stays_in_temp(sh: Shell, c: Cmd) -> bool:
-    """push の送り先が、全部一時の場所の中のリポジトリか。打つ場所ではなく送り先で見る（/tmp に clone しても GitHub に届く）。
-    リポジトリをこのコマンドの中で作るときは、git remote add と git clone の引数を読む。少しでも読み取れなければ False。"""
+def push_urls(sh: Shell, c: Cmd) -> list[tuple[str, str]] | None:
+    """push の送り先の (URL, 相対パスの基点) の一覧。送り先が変わりうる・読み取れないときは None。
+    リポジトリをこのコマンドの中で作るときは、git remote add と git clone の引数を読む。"""
     path, _, args, opts = git_parts(c)
     if sh.tainted or "$" in path or any(k.startswith(("GIT_DIR", "GIT_CONFIG", "GIT_COMMON", "GIT_WORK")) for k in c.env):
-        return False
+        return None
     if any(o != "-C" and opts[k - 1:k] != ["-C"] and o != "--no-pager" for k, o in enumerate(opts)):
-        return False  # -c や --git-dir で、送り先が変わりうる
+        return None  # -c や --git-dir で、送り先が変わりうる
     if not git_sure(c):
-        return False  # cd が失敗すると、元のフォルダのリポジトリから送る
+        return None  # cd が失敗すると、元のフォルダのリポジトリから送る
     pos, _ = push_args(args)
     remote = pos[0] if pos else None
     if remote and ("/" in remote or ":" in remote or remote.startswith(".")):
@@ -1049,8 +1049,57 @@ def stays_in_temp(sh: Shell, c: Cmd) -> bool:
         names = [remote] if remote else (git_out(path, "remote") or "").split()
         for n in names:
             urls += [(u, top) for u in (git_out(path, "remote", "get-url", "--push", "--all", n) or "").splitlines()]
+    return urls or None
+
+
+def stays_in_temp(sh: Shell, c: Cmd) -> bool:
+    """push の送り先が、全部一時の場所の中のリポジトリか。打つ場所ではなく送り先で見る（/tmp に clone しても GitHub に届く）。"""
+    urls = push_urls(sh, c)
     return bool(urls) and all(
         is_local(u) and in_temp(os.path.realpath(os.path.join(base, re.sub(r"^file://", "", u)))) for u, base in urls)
+
+
+# 確認なしで push してよいリポジトリ：(手元のフォルダ, 送り先の URL)。工数や作業ログを、ほかのセッションも頻繁に書くため（2026-12-07）
+TRUSTED_PUSH = [(os.path.expanduser("~/Documents/task-management-data"),
+                 re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)QwerTayu/task-management-data(?:\.git)?/?"))]
+
+
+def trusted_push(sh: Shell, c: Cmd) -> bool:
+    """このリポジトリから、決めた送り先へのふつうの push か。強制・削除・タグ・まとめて送るものは除く。"""
+    path, _, args, _ = git_parts(c)
+    pos, flags = push_args(args)
+    if flags & {"-f", "--force", "--force-with-lease", "--force-if-includes", "-d", "--delete", "--mirror", "--all", "--branches", "--tags", "--prune"}:
+        return False
+    if any(s.startswith("+") or s.startswith(":") or "$" in s for s in pos[1:]):
+        return False
+    common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    urls = push_urls(sh, c)
+    if not common or not urls:
+        return False
+    root = os.path.realpath(os.path.dirname(common) if common.endswith("/.git") else common)
+    return any(root == os.path.realpath(r) and all(p.fullmatch(u) for u, _ in urls) for r, p in TRUSTED_PUSH)
+
+
+# trusted_push のときに、ほかに入っていてよいコマンド（これ以外があれば、許可はせず、ふつうの判断に任せる）
+TRUSTED_COMPANIONS = {"cd", "break", "continue", "echo", "printf", "true", ":", "sleep", "head", "tail", "grep", "wc", "cat", "sed", "cut", "sort", "uniq", "tr"}
+TRUSTED_GIT = {"push", "pull", "fetch", "status", "log", "diff", "show", "add", "commit", "rev-parse", "branch", "stash", "remote"}
+
+
+def allow_trusted(cmd: str, cwd: str) -> str | None:
+    """push が全部、確認なしでよいリポジトリへのもので、ほかに気になるコマンドがなければ、その説明を返す。"""
+    sh = parse(cmd, cwd)
+    if not sh or sh.opaque:
+        return None
+    pushes = [c for c in sh.cmds if c.name == "git" and git_parts(c)[1] == "push"]
+    if not pushes or not all(trusted_push(sh, c) for c in pushes):
+        return None
+    for c in sh.cmds:
+        if c.name == "git":
+            if git_parts(c)[1] not in TRUSTED_GIT:
+                return None
+        elif c.name not in TRUSTED_COMPANIONS:
+            return None
+    return f"確認なしで push してよいリポジトリ（task-management-data）への push（{len(pushes)} 回）"
 
 
 CURRENT = re.compile(r"\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\s*\)")
@@ -1067,7 +1116,7 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
         if sub != "push":
             before += [sub] if sub in MAKES_COMMITS else []
             continue
-        if skip_temp and stays_in_temp(sh, c):
+        if skip_temp and (stays_in_temp(sh, c) or trusted_push(sh, c)):
             continue
         note = "。くり返しの中なので、何回も動く" if c.loop else ""
         common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -1462,6 +1511,9 @@ def decide(d: dict) -> tuple[str, str] | None:
         if asks:
             r = needs_description(inp)
             return ("deny", r) if r else ("ask", "\n  ".join(asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd))
+        r = allow_trusted(cmd, cwd)
+        if r:
+            return "allow", r  # auto モードの判断でも止めず、確認の画面も出さない
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)
