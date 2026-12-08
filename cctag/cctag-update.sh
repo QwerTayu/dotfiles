@@ -71,14 +71,37 @@ if [ "$dry" = 1 ]; then
   exit 0
 fi
 
-# 動いているジョブだけ起動し直し、Hub に登録できたかをログで確かめる
+spoke_log() { echo "$HOME/Library/Logs/${1#com.qwertayu.}.log"; }
+# プロセスが動いているジョブか（launchctl print は、登録だけされて止まっているジョブにも 0 を返すので pid を見る）
+running() { launchctl print "gui/$(id -u)/$1" 2>/dev/null | grep -q 'pid = '; }
+# Hub につながっているか（ログの、接続にかかわる最後の行が「登録できた」か）
+connected() {
+  local log; log=$(spoke_log "$1")
+  [ -f "$log" ] && grep -E '\[spoke\] (registered with hub|connecting to|disconnected from hub)' "$log" | tail -n 1 | grep -q 'registered with hub'
+}
+
+# 入れ替える前に Hub につながっていたジョブだけを、新しい版でも登録できるかの確かめに使う。
+# 片方の Hub が落ちているだけで、新しい版を悪いと決めつけないため。
+RUNNING=(); CHECK=()
+for label in "${LABELS[@]}"; do
+  running "$label" || continue
+  RUNNING+=("$label")
+  connected "$label" && CHECK+=("$label")
+done
+if [ "${#CHECK[@]}" = 0 ]; then
+  # どの Spoke も Hub につながっていないと、新しい版を確かめられない。通知はせず、次の日にもう一度試す
+  echo "見送る: Hub につながっている Spoke がない（動いているジョブ: ${RUNNING[*]:-なし}）"
+  exit 0
+fi
+
+# 動いているジョブを起動し直し、CHECK のジョブが Hub に登録できたかをログで確かめる
 restart() {
   local label log before
-  for label in "${LABELS[@]}"; do
-    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || continue
-    log="$HOME/Library/Logs/${label#com.qwertayu.}.log"
+  for label in "${RUNNING[@]}"; do
+    log=$(spoke_log "$label")
     before=$(wc -l <"$log" 2>/dev/null || echo 0)
     launchctl kickstart -k "gui/$(id -u)/$label"
+    [[ " ${CHECK[*]} " == *" $label "* ]] || continue
     for _ in $(seq 30); do
       tail -n "+$((before + 1))" "$log" 2>/dev/null | grep -q 'registered with hub' && continue 2
       sleep 1
