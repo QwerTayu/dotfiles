@@ -123,6 +123,14 @@ check "元の版に戻る" bin_is OLD
 check "入れたコミットは書かない" installed_is ""
 check "元に戻した通知" notified "元に戻した"
 
+echo "# R2: 今のバイナリを退避できなければ、入れ替えない"
+fresh no-backup; echo STALE >"$H/.local/share/cctag-update/cctag-spoke.prev"
+chmod 000 "$H/.local/bin/cctag-spoke"; NEW_BIN=BAD run; chmod 755 "$H/.local/bin/cctag-spoke"
+check "終了コード 1" [ "$code" = 1 ]
+check "元の版のまま" bin_is OLD
+check "退避できない通知" notified "退避できない"
+check "起動し直さない" eval '! grep -q kickstart "$H/calls"'
+
 echo "# テストが落ちたら入れ替えない"
 fresh npm-fail; NPM_FAIL=1 run
 check "元の版のまま" bin_is OLD

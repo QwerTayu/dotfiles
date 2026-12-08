@@ -111,7 +111,7 @@ restart() {
   done
 }
 
-cp "$BIN" "$STATE/cctag-spoke.prev" 2>/dev/null
+cp "$BIN" "$STATE/cctag-spoke.prev" || fail "今のバイナリを退避できないので、入れ替えない（$short）"
 install -m 755 "$STATE/cctag-spoke.new" "$BIN" || fail "入れ替えに失敗（$short）"
 if ! restart; then
   install -m 755 "$STATE/cctag-spoke.prev" "$BIN" && restart
