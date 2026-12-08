@@ -16,6 +16,8 @@ dotfiles/
 │   └── brew-check.sh       → ~/.local/bin/brew-check（更新があれば通知する。launchd が毎日実行）
 ├── mise/
 │   └── config.toml         → ~/.config/mise/config.toml（node・java・marp-cli の版）
+├── cctag/
+│   └── cctag-update.sh     → ~/.local/bin/cctag-update（cctag の main から Spoke を作り直して入れ替える。launchd が毎日実行）
 ├── chrome/
 │   └── chrome-window-names.py → ~/.local/bin/chrome-window-names（Chrome のウィンドウに profile 名を付ける。launchd が 30 秒ごとに実行）
 ├── gws/
@@ -26,6 +28,7 @@ dotfiles/
 │   ├── com.qwertayu.chrome-window-names.plist 同上
 │   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
 │   ├── com.qwertayu.cctag-spoke-nutmeg.plist  同上（NUTMEG の Hub につなぐ 2 つ目の Spoke）
+│   ├── com.qwertayu.cctag-update.plist        同上（毎日 4:00 に cctag の main から Spoke を作り直す）
 │   └── com.qwertayu.cc-calendar.plist         同上（ログインしたときに cc-calendar を裏で起動する）
 ├── vscode/
 │   ├── settings.json       → ~/Library/Application Support/Code/User/settings.json
@@ -310,6 +313,22 @@ Spoke 自体は dotfiles に入れておらず、cctag のリリースから `~/
 launchctl print gui/$(id -u)/com.qwertayu.cctag-spoke | grep -E 'state|pid'   # 動いているか
 launchctl kickstart -k gui/$(id -u)/com.qwertayu.cctag-spoke                 # 起動し直す（Spoke を更新したあとなど）
 launchctl bootout gui/$(id -u)/com.qwertayu.cctag-spoke                      # 止める（次にログインするか setup.sh を実行すると、また動く）
+```
+
+#### Spoke の自動更新
+
+launchd の `com.qwertayu.cctag-update` が、毎日 4:00 に `cctag-update`（`cctag/cctag-update.sh`）を実行する。
+
+- cctag の main に新しいコミットがあれば、`~/.local/share/cctag-update/cctag` に clone（2 回目からは fetch）し、`bun install`・`npm test`・`bun build --compile src/spoke/index.ts` をして `~/.local/bin/cctag-spoke` を入れ替える。そのあと、動いている Spoke のジョブ（TMLlab・NUTMEG）を起動し直す。
+- テストが落ちたら入れ替えない。起動し直した Spoke が 30 秒以内に Hub に登録できなければ、ひとつ前のバイナリ（`~/.local/share/cctag-update/cctag-spoke.prev`）に戻す。どちらも通知を出し、次の日にもう一度試す。
+- 入れたコミットは `~/.local/share/cctag-update/installed` に残る。ログは `~/Library/Logs/cctag-update.log`。
+- 手元で直した版を入れている間は、`~/.cctag/update-hold` を置いて止める。止めている間も、main が進んだら 1 コミットにつき 1 回通知する。直しが main に入ったら、このファイルを消す。
+
+```sh
+cctag-update                                                  # 今すぐ確かめる（結果はログと通知）
+cctag-update --dry-run                                        # clone・テスト・ビルドまでして、入れ替えない（update-hold があっても動く）
+tail ~/Library/Logs/cctag-update.log                          # 結果を見る
+touch ~/.cctag/update-hold                                    # 自動更新を止める（消すと戻る）
 ```
 
 ### cc-calendar
