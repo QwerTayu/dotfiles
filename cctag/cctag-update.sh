@@ -99,7 +99,7 @@ restart() {
   local label log before
   for label in "${RUNNING[@]}"; do
     log=$(spoke_log "$label")
-    before=$(wc -l <"$log" 2>/dev/null || echo 0)
+    before=0; [ -f "$log" ] && before=$(wc -l <"$log")
     launchctl kickstart -k "gui/$(id -u)/$label"
     [[ " ${CHECK[*]} " == *" $label "* ]] || continue
     for _ in $(seq 30); do

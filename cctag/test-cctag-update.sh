@@ -150,6 +150,11 @@ check "main が進んだ通知" notified "main が進みました"
 run
 check "2 回目は通知しない" not_notified
 
+echo "# R6: 確かめに使わない Spoke のログがなくても、エラーの行を出さない"
+fresh no-log; rm "$H/Library/Logs/cctag-spoke-nutmeg.log"; run
+check "新しい版に入れ替わる" bin_is NEW
+check "ログに No such file の行がない" eval '! grep -q "No such file" "$H/Library/Logs/cctag-update.log"'
+
 echo "# R5: 入れてある版と main が同じなら、止めても「main が進みました」と通知しない"
 fresh hold-same; echo "$MAIN" >"$H/.local/share/cctag-update/installed"; touch "$H/.cctag/update-hold"; run
 check "終了コード 0" [ "$code" = 0 ]
