@@ -150,5 +150,10 @@ check "main が進んだ通知" notified "main が進みました"
 run
 check "2 回目は通知しない" not_notified
 
+echo "# R5: 入れてある版と main が同じなら、止めても「main が進みました」と通知しない"
+fresh hold-same; echo "$MAIN" >"$H/.local/share/cctag-update/installed"; touch "$H/.cctag/update-hold"; run
+check "終了コード 0" [ "$code" = 0 ]
+check "通知しない" not_notified
+
 echo
 if [ "$failures" = 0 ]; then echo "全部通った"; else echo "$failures 件失敗"; exit 1; fi

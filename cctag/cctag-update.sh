@@ -48,7 +48,7 @@ short=${new:0:7}
 
 if [ "$dry" = 0 ] && [ -f "$HOLD" ]; then
   # 止めている間は、main が進んだことを 1 コミットにつき 1 回だけ知らせる（直しが入ったかを確かめるきっかけ）
-  if [ "$(cat "$STATE/held-notified" 2>/dev/null)" != "$new" ]; then
+  if [ "$(cat "$STATE/held-notified" 2>/dev/null)" != "$new" ] && [ "$(cat "$STATE/installed" 2>/dev/null)" != "$new" ]; then
     notify "cctag の main が進みました（自動更新は止めています）" "$short $subject。直しが入ったら ~/.cctag/update-hold を消す"
     echo "$new" >"$STATE/held-notified"
   fi
