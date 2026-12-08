@@ -123,6 +123,13 @@ check "元の版に戻る" bin_is OLD
 check "入れたコミットは書かない" installed_is ""
 check "元に戻した通知" notified "元に戻した"
 
+echo "# R3: 元の版に戻しても登録できなければ、そう通知する（入れ替えたあとに Hub が落ちた）"
+fresh down-after; HUB_DOWN="cctag-spoke" run
+check "終了コード 1" [ "$code" = 1 ]
+check "元の版に戻る" bin_is OLD
+check "戻しても登録できない通知" notified "元の版に戻したが、Hub に登録できていない"
+check "「元に戻した」だけの通知は出さない" eval '! notified "登録できないので、元に戻した"'
+
 echo "# R2: 今のバイナリを退避できなければ、入れ替えない"
 fresh no-backup; echo STALE >"$H/.local/share/cctag-update/cctag-spoke.prev"
 chmod 000 "$H/.local/bin/cctag-spoke"; NEW_BIN=BAD run; chmod 755 "$H/.local/bin/cctag-spoke"

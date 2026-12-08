@@ -114,8 +114,11 @@ restart() {
 cp "$BIN" "$STATE/cctag-spoke.prev" || fail "今のバイナリを退避できないので、入れ替えない（$short）"
 install -m 755 "$STATE/cctag-spoke.new" "$BIN" || fail "入れ替えに失敗（$short）"
 if ! restart; then
-  install -m 755 "$STATE/cctag-spoke.prev" "$BIN" && restart
-  fail "新しい Spoke が Hub に登録できないので、元に戻した（$short）"
+  if install -m 755 "$STATE/cctag-spoke.prev" "$BIN" && restart; then
+    fail "新しい Spoke が Hub に登録できないので、元に戻した（$short）"
+  fi
+  # 元の版でも登録できない。新しい版が悪いのではなく、Spoke が今どこにもつながっていないかもしれない
+  fail "元の版に戻したが、Hub に登録できていない。Hub とネットワーク、Spoke のログを確かめる（$short）"
 fi
 
 echo "$new" >"$STATE/installed"
