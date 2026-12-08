@@ -48,7 +48,7 @@ STUB_BUN
 #!/bin/bash
 echo "npm $*" >>"$HOME/calls"; exit "${NPM_FAIL:-0}"
 STUB_NPM
-  printf '#!/bin/bash\nexit 0\n' >"$d/sleep"
+  printf '#!/bin/bash\necho "sleep $*" >>"$HOME/calls"\nexit 0\n' >"$d/sleep"
   chmod +x "$d"/*
 }
 
@@ -159,6 +159,17 @@ echo "# R5: 入れてある版と main が同じなら、止めても「main が
 fresh hold-same; echo "$MAIN" >"$H/.local/share/cctag-update/installed"; touch "$H/.cctag/update-hold"; run
 check "終了コード 0" [ "$code" = 0 ]
 check "通知しない" not_notified
+
+echo "# R4: GitHub に届かなければ最大 60 秒待ち、それでも届かなければ fetch の失敗を通知する"
+fresh offline; mv "$ORIGIN" "$ORIGIN.away"; run; mv "$ORIGIN.away" "$ORIGIN"
+check "終了コード 1" [ "$code" = 1 ]
+check "5 秒ずつ 12 回待つ" [ "$(grep -c '^sleep 5$' "$H/calls")" = 12 ]
+check "fetch の失敗を通知" notified "git fetch に失敗"
+check "元の版のまま" bin_is OLD
+
+echo "# R4: 届くときは待たない"
+fresh online; run
+check "待たない" eval '! grep -q "^sleep 5$" "$H/calls"'
 
 echo
 if [ "$failures" = 0 ]; then echo "全部通った"; else echo "$failures 件失敗"; exit 1; fi

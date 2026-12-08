@@ -37,6 +37,14 @@ fail() {  # 使い方: fail <理由>。入れたコミットは書き換えな�
 }
 
 mkdir -p "$STATE"
+# スリープから起きた直後は、ネットワークがまだつながっていないことがある。届くまで 5 秒おきに最大 60 秒待つ
+# （それでも届かなければ、下の fetch か clone が失敗して通知する）
+url="$REPO"; [ -d "$SRC/.git" ] && url=$(git -C "$SRC" remote get-url origin)
+for _ in $(seq 12); do
+  git ls-remote -q "$url" main >/dev/null 2>&1 && break
+  echo "GitHub に届かない。5 秒待つ"
+  sleep 5
+done
 if [ -d "$SRC/.git" ]; then
   git -C "$SRC" fetch -q origin main || fail "git fetch に失敗"
 else

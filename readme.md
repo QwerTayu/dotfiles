@@ -321,6 +321,7 @@ launchctl bootout gui/$(id -u)/com.qwertayu.cctag-spoke                      # �
 launchd の `com.qwertayu.cctag-update` が、毎日 4:00 に `cctag-update`（`cctag/cctag-update.sh`）を実行する。
 
 - cctag の main に新しいコミットがあれば、`~/.local/share/cctag-update/cctag` に clone（2 回目からは fetch）し、`bun install`・`npm test`・`bun build --compile src/spoke/index.ts` をして `~/.local/bin/cctag-spoke` を入れ替える。そのあと、動いている Spoke のジョブ（TMLlab・NUTMEG）を起動し直す。
+- 始める前に、GitHub に届くまで 5 秒おきに最大 60 秒待つ（スリープから起きた直後は、ネットワークがまだつながっていないことがある）。それでも fetch に失敗したら通知する。
 - テストが落ちたら入れ替えない。今のバイナリを `~/.local/share/cctag-update/cctag-spoke.prev` に退避できなければ、入れ替えない。
 - 起動し直すのは、プロセスが動いているジョブだけ。新しい版の確かめには、入れ替える前に Hub につながっていた Spoke だけを使う（片方の Hub が落ちているだけで、新しい版を悪いと決めつけないため）。どの Spoke もつながっていなければ、通知せずに入れ替えを見送る。
 - 確かめに使う Spoke が 30 秒以内に Hub に登録できなければ、退避したバイナリに戻す。戻しても登録できなければ、別の通知（Hub とネットワークを確かめる）を出す。どれも次の日にもう一度試す。
