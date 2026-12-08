@@ -17,7 +17,8 @@ dotfiles/
 ├── mise/
 │   └── config.toml         → ~/.config/mise/config.toml（node・java・marp-cli の版）
 ├── cctag/
-│   └── cctag-update.sh     → ~/.local/bin/cctag-update（cctag の main から Spoke を作り直して入れ替える。launchd が毎日実行）
+│   ├── cctag-update.sh     → ~/.local/bin/cctag-update（cctag の main から Spoke を作り直して入れ替える。launchd が毎日実行）
+│   └── test-cctag-update.sh cctag-update.sh を偽のコマンドで動かすテスト
 ├── chrome/
 │   └── chrome-window-names.py → ~/.local/bin/chrome-window-names（Chrome のウィンドウに profile 名を付ける。launchd が 30 秒ごとに実行）
 ├── gws/
@@ -300,7 +301,7 @@ gh skill update --all     # claude/skills.txt から入れた skill（--dry-run 
 
 cctag の Spoke（`~/.local/bin/cctag-spoke`）は、launchd の `com.qwertayu.cctag-spoke` が、ログインしたときに裏で起動する。
 落ちたら起動し直す。ターミナルで `cctag-spoke` を打つ必要はない。
-Spoke 自体は dotfiles に入れておらず、cctag のリリースから `~/.local/bin` に置く。入っていなければ、このジョブは何もしない。
+Spoke 自体は dotfiles に入れていない。最初は cctag のリリースから `~/.local/bin` に置き、あとは `cctag-update` が毎日 main から作り直して入れ替える（下の「Spoke の自動更新」。最初の実行で、リリース版は main のビルドに置き換わる）。入っていなければ、このジョブは何もしない。
 
 - 設定とトークンは、Spoke が `~/.config/cctag/config.env` から自分で読む。plist には書かない。
 - launchd から起動するので、claude の環境変数（`CLAUDE_CONFIG_DIR` など）を受け継がない。
@@ -320,7 +321,9 @@ launchctl bootout gui/$(id -u)/com.qwertayu.cctag-spoke                      # �
 launchd の `com.qwertayu.cctag-update` が、毎日 4:00 に `cctag-update`（`cctag/cctag-update.sh`）を実行する。
 
 - cctag の main に新しいコミットがあれば、`~/.local/share/cctag-update/cctag` に clone（2 回目からは fetch）し、`bun install`・`npm test`・`bun build --compile src/spoke/index.ts` をして `~/.local/bin/cctag-spoke` を入れ替える。そのあと、動いている Spoke のジョブ（TMLlab・NUTMEG）を起動し直す。
-- テストが落ちたら入れ替えない。起動し直した Spoke が 30 秒以内に Hub に登録できなければ、ひとつ前のバイナリ（`~/.local/share/cctag-update/cctag-spoke.prev`）に戻す。どちらも通知を出し、次の日にもう一度試す。
+- テストが落ちたら入れ替えない。今のバイナリを `~/.local/share/cctag-update/cctag-spoke.prev` に退避できなければ、入れ替えない。
+- 起動し直すのは、プロセスが動いているジョブだけ。新しい版の確かめには、入れ替える前に Hub につながっていた Spoke だけを使う（片方の Hub が落ちているだけで、新しい版を悪いと決めつけないため）。どの Spoke もつながっていなければ、通知せずに入れ替えを見送る。
+- 確かめに使う Spoke が 30 秒以内に Hub に登録できなければ、退避したバイナリに戻す。戻しても登録できなければ、別の通知（Hub とネットワークを確かめる）を出す。どれも次の日にもう一度試す。
 - 入れたコミットは `~/.local/share/cctag-update/installed` に残る。ログは `~/Library/Logs/cctag-update.log`。
 - 手元で直した版を入れている間は、`~/.cctag/update-hold` を置いて止める。止めている間も、main が進んだら 1 コミットにつき 1 回通知する。直しが main に入ったら、このファイルを消す。
 
@@ -329,6 +332,7 @@ cctag-update                                                  # 今すぐ確か�
 cctag-update --dry-run                                        # clone・テスト・ビルドまでして、入れ替えない（update-hold があっても動く）
 tail ~/Library/Logs/cctag-update.log                          # 結果を見る
 touch ~/.cctag/update-hold                                    # 自動更新を止める（消すと戻る）
+cctag/test-cctag-update.sh                                    # スクリプトを直したら（偽のコマンドで動かす。実機の Spoke には触れない）
 ```
 
 ### cc-calendar
