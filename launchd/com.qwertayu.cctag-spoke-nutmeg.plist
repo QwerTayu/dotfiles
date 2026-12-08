@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  NUTMEG の Hub（wss://cctag-hub.iodine2.net）につなぐ 2 つ目の cctag の Spoke を、ログインしたときに裏で起動し、落ちたら起動し直す。
+  設定とトークンは ~/.config/cctag/nutmeg.env にあり、CCTAG_ENV_FILE で読ませる（ここには書かない）。
+  ロック（~/.cctag/spoke-<Hub>.lock）とペアリングは Hub ごとに分かれるので、TMLlab の Spoke（com.qwertayu.cctag-spoke）と同時に動く。
+  nutmeg.env がない Mac では、何もせずに 0 で終わる。
+  ログは ~/Library/Logs/cctag-spoke-nutmeg.log。止める・起動し直すときは readme の「cctag の Spoke」を見る。
+  setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qwertayu.cctag-spoke-nutmeg</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>bin="$HOME/.local/bin/cctag-spoke"; env="$HOME/.config/cctag/nutmeg.env"; [ -x "$bin" ] &amp;&amp; [ -f "$env" ] || exit 0; mkdir -p "$HOME/Library/Logs"; export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"; export CCTAG_ENV_FILE="$env"; exec "$bin" >>"$HOME/Library/Logs/cctag-spoke-nutmeg.log" 2>&amp;1</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+</dict>
+</plist>

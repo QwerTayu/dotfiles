@@ -36,7 +36,8 @@
 - [cctag](https://github.com/TMLlaboratory/cctag) は Slack と手元の Claude Code / Codex CLI をつなぐツールで、この Mac では Spoke（`~/.local/bin/cctag-spoke`）を動かす。Hub は `wss://cctag.kumoi.net`。
 - 設定は `~/.config/cctag/config.env`（`CCTAG_HUB_URL`・`CCTAG_SPOKE_TOKEN`・`CCTAG_OWNER_USER_ID`・`CCTAG_HERDR_BIN`）にあり、`cctag-spoke` は起動時にこれを自動で読む。環境変数が空でも設定が無いとは判断せず、まずこのファイルを見る。トークンをほかの場所（`.env` など）に複製しない。
 - 使えるかを確かめるときは、`ps aux | grep '[c]ctag-spoke'` で Spoke が動いているかを見る。`cctag-spoke --help` はヘルプを出さずに Spoke として起動してしまうので打たない。
-- Spoke は 1 つしか動かせない（`~/.cctag/spoke-*.lock` で排他）。起動する前に、ほかで動いていないかを確かめる。
+- Spoke は Hub ごとに 1 つしか動かせない（`~/.cctag/spoke-<Hub の URL>.lock` で排他）。起動する前に、同じ Hub の Spoke がほかで動いていないかを確かめる。
+- NUTMEG の Hub（`wss://cctag-hub.iodine2.net`）には 2 つ目の Spoke をつなぐ。設定は `~/.config/cctag/nutmeg.env` で、launchd の `com.qwertayu.cctag-spoke-nutmeg` が `CCTAG_ENV_FILE` で読ませて起動する（ログは `~/Library/Logs/cctag-spoke-nutmeg.log`）。
 - 起動したら、Slack のスレッドで `@cctag connect` を送って Claude Code が動いているターミナルにつなぐ。
 
 # Claude in Chrome
