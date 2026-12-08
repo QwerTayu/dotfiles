@@ -25,6 +25,7 @@ dotfiles/
 │   ├── com.qwertayu.brew-check.plist          ~/Library/LaunchAgents/ にコピーして登録する（setup.sh）
 │   ├── com.qwertayu.chrome-window-names.plist 同上
 │   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
+│   ├── com.qwertayu.cctag-spoke-nutmeg.plist  同上（NUTMEG の Hub につなぐ 2 つ目の Spoke）
 │   └── com.qwertayu.cc-calendar.plist         同上（ログインしたときに cc-calendar を裏で起動する）
 ├── vscode/
 │   ├── settings.json       → ~/Library/Application Support/Code/User/settings.json
@@ -301,7 +302,8 @@ Spoke 自体は dotfiles に入れておらず、cctag のリリースから `~/
 - 設定とトークンは、Spoke が `~/.config/cctag/config.env` から自分で読む。plist には書かない。
 - launchd から起動するので、claude の環境変数（`CLAUDE_CONFIG_DIR` など）を受け継がない。
 - ログは `~/Library/Logs/cctag-spoke.log`。
-- Spoke は 1 つしか動かせない（`~/.cctag/spoke-*.lock`）。ジョブが動いている間にターミナルで `cctag-spoke` を打つと、そちらは起動できない。
+- Spoke は Hub ごとに 1 つしか動かせない（`~/.cctag/spoke-<Hub の URL>.lock`）。ジョブが動いている間にターミナルで同じ Hub の `cctag-spoke` を打つと、そちらは起動できない。
+- 別の Hub の Spoke は同時に動かせる（ロックもペアリングの `~/.cctag/pairings-<Hub の URL>.json` も Hub ごとに分かれる）。NUTMEG の Hub（`wss://cctag-hub.iodine2.net`）には、`com.qwertayu.cctag-spoke-nutmeg` が `CCTAG_ENV_FILE=~/.config/cctag/nutmeg.env` で 2 つ目の Spoke を起動する。`nutmeg.env` がなければ何もしない。ログは `~/Library/Logs/cctag-spoke-nutmeg.log`、止める・起動し直すコマンドは下のラベルを `com.qwertayu.cctag-spoke-nutmeg` に替える。
 - herdr-core は Spoke が起動しない。Herdr アプリを開くまでは、Slack で `@cctag connect` を送っても、herdr-core が動いていないと返る。
 
 ```sh
