@@ -15,6 +15,7 @@
       "Bash(git pull*)",
       "Bash(mkdir *)",
       "Bash(python3 -I ~/Documents/task-management-data/scripts/worklog.py *)",
+      "Bash(hc send *)",
       "Edit(~/dotfiles/**)",
       "Edit(~/.herdr/worktrees/**)",
       "Edit(~/Documents/personal/**)",
