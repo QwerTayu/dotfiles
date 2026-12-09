@@ -7,6 +7,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard  # noqa: E402
 
+# main() は判定を記録する（asklog.py）。テストの判定で、本物の記録（~/.local/state/claude-asks）を増やさない
+import os, tempfile  # noqa: E401,E402
+os.environ["CLAUDE_ASKLOG"] = os.path.join(tempfile.mkdtemp(prefix="guard-test-"), "asks.jsonl")
+
 # 偽のトークンは、このフック自身に止められないよう、つないで作る
 FAKE_ANT = "sk-" + "ant-" + "a" * 30
 FAKE_GH = "gh" + "p_" + "A" * 36
@@ -799,16 +803,16 @@ class AskOnly(unittest.TestCase):
 
     def run_main(self, d, broken=False):
         import io, contextlib, json
-        saved = guard.decide
+        saved = guard.judge
         if broken:
-            guard.decide = lambda d: 1 / 0
+            guard.judge = lambda d: 1 / 0
         out = io.StringIO()
         try:
             sys.stdin = io.StringIO(json.dumps(d))
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 guard.main()
         finally:
-            guard.decide = saved
+            guard.judge = saved
             sys.stdin = sys.__stdin__
         self.raw = out.getvalue()
         return json.loads(self.raw)["hookSpecificOutput"] if self.raw else None
