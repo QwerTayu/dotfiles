@@ -39,6 +39,7 @@ dotfiles/
 │   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す）
 │   ├── hooks/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
+│   │   ├── asklog.py       確認の画面（ask）と止めた操作（deny）を ~/.local/state/claude-asks/asks.jsonl に記録する（guard.py と PermissionRequest・PermissionDenied フックから。asklog_test.py がテスト）
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧
 ├── antigravity/
