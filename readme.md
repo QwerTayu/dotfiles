@@ -47,7 +47,7 @@ dotfiles/
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧
 ├── antigravity/
-│   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path)。00-common と 40-records には agy 向けの読み替えを足し、50-worklog は本文を直接書く。Slack・pstack の決まりは読ませない）
+│   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path)。00-common と 40-records には agy 向けの読み替えを足し、50-worklog は本文を直接書く。Slack・pstack の決まりは読ませない。skill の一覧 `~/.gemini/config/skills.json` は dotfiles-private に置く）
 ├── herdr/
 │   └── readme.md           Herdr アプリの space とタブの分け方（TUI のころの設定はブランチ herdr-tui に残してある）
 ├── herdr-app/
@@ -410,6 +410,7 @@ git push
 | VS Code の UI 状態 | Settings Sync（または管理しない） |
 | Claude Code のログイン情報・履歴（`~/.claude.json` など） | 管理しない |
 | Claude Code の skill（`~/.claude/skills/`） | 中身は管理しない。`setup-agent-skills.sh` と `claude/skills.txt` で入れ直す |
+| Antigravity CLI（agy）から読む skill の一覧（`~/.gemini/config/skills.json`） | dotfiles-private（非公開。外す skill の名前に非公開のものが入るため）。`~/.claude/skills` を読ませる |
 
 ## メモ
 
