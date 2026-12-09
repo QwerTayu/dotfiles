@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  毎日 4:00 に cctag の main を確かめ、新しいコミットがあれば Spoke をビルドして入れ替える（cctag/cctag-update.sh）。
+  その時刻にスリープしていたら、起きたあとに1回だけ実行される。
+  止めるときは ~/.cctag/update-hold を置く（readme の「cctag の Spoke」）。
+  setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qwertayu.cctag-update</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- plist では ~ や $HOME が使えないので、sh に展開させる。cctag-spoke が入っていない Mac では何もしない -->
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>[ -x "$HOME/.local/bin/cctag-spoke" ] || exit 0; exec "$HOME/.local/bin/cctag-update"</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+</dict>
+</plist>
