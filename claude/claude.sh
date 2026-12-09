@@ -1,7 +1,7 @@
 #!/bin/bash
 # Claude Code を、起動したフォルダに合わせたアカウントで起動する。~/.local/bin/claude にリンクして、brew の claude より先に見つかるようにする。
-# 既定は TMLlab のアカウントで、設定フォルダを ~/.claude-tmllab にして起動する（CLAUDE_CONFIG_DIR）。ログイン情報はそこに別に持つ。
-# フォルダの mise.local.toml に CLAUDE_ACCOUNT = "me" とあれば、個人のアカウント（ふだんの ~/.claude）で起動する。
+# 既定は個人のアカウント（ふだんの ~/.claude）で起動する。
+# フォルダの mise.local.toml に CLAUDE_ACCOUNT = "lab" とあれば、TMLlab のアカウントで、設定フォルダを ~/.claude-tmllab にして起動する（CLAUDE_CONFIG_DIR）。ログイン情報はそこに別に持つ。
 # ~/.claude-tmllab の中の設定・skill・会話の履歴・memory などは ~/.claude へのリンクにして、どちらのアカウントでも共通にする（claude/readme.md）。
 set -u
 REAL=/opt/homebrew/bin/claude
@@ -38,10 +38,10 @@ for a in "$@"; do
   args+=("$a")
 done
 # 付けていなければ、フォルダの mise.local.toml の値。mise は --shims で有効にしているので、[env] は mise exec を通して読む。親の claude から受け継いだ値は使わない。
-# 足りないツールを mise exec が入れ始めないようにする（入れている間止まり、失敗すると値が読めずに TMLlab になるため）
+# 足りないツールを mise exec が入れ始めないようにする（入れている間止まり、失敗すると値が読めずに個人になるため）
 if [ -z "$account" ]; then
   if ! account=$(env -u CLAUDE_ACCOUNT MISE_EXEC_AUTO_INSTALL=0 mise -C "$dir" exec -- sh -c 'printf %s "${CLAUDE_ACCOUNT-}"' 2>/dev/null); then
-    echo "claude: $dir の mise.local.toml を読めなかったので、TMLlab で起動する（mise -C \"$dir\" env で確かめる）" >&2
+    echo "claude: $dir の mise.local.toml を読めなかったので、個人のアカウントで起動する（mise -C \"$dir\" env で確かめる）" >&2
     account=
   fi
 fi
@@ -50,8 +50,8 @@ unset CLAUDE_ACCOUNT
 # 親の claude から受け継いだ設定フォルダやトークンは使わない
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN
 case "$account" in
-  me) ;;
-  '' | lab)
+  '' | me) ;;
+  lab)
     mkdir -p "$LAB"
     for name in "${SHARED_DIRS[@]}"; do
       mkdir -p "$HOME/.claude/$name"

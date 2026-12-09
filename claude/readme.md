@@ -7,22 +7,21 @@
 
 - **`claude.sh` を通して起動する。** `claude.sh` を `~/.local/bin/claude` にリンクし（`setup.sh`）、brew の `/opt/homebrew/bin/claude` より先に見つかるようにする。
   `gws.sh` と同じやり方。Herdr アプリや hc が PATH から `claude` を探して起動するときも、これを通る。
-- **アカウントは、起動したフォルダの `mise.local.toml` で決める。** `[env]` の `CLAUDE_ACCOUNT` が `"me"` なら個人、
-  `"lab"` か、書いていなければ TMLlab。ほかの値はエラーにする。
+- **アカウントは、起動したフォルダの `mise.local.toml` で決める。** `[env]` の `CLAUDE_ACCOUNT` が `"lab"` なら TMLlab、
+  `"me"` か、書いていなければ個人。ほかの値はエラーにする。
   `mise.local.toml` はサブフォルダにも効き、近いフォルダの値が勝つ。ファイルは dotfiles に入れていない。
-  - `me`: `~/Documents/personal`（個人のリポジトリ）だけ。
-  - `lab`（書いてある）: `~/Documents/TMLlaboratory`（研究室）・`~/Documents/nutmeg`（NUTMEG の開発）・`~/Documents/nut`（大学）。
-    既定と同じだが、どこを TMLlab にしているかがわかるように書いておく。
-  - 書いていない（TMLlab）: `~/dotfiles`・`~/Documents/task-management-data`・`~` など、それ以外のすべて。
+  - `lab`: `~/Documents/TMLlaboratory`（研究室）だけ。
+  - 書いていない（個人）: `~/Documents/personal`・`~/Documents/nutmeg`・`~/Documents/nut`・`~/dotfiles`・`~/Documents/task-management-data`・`~` など、それ以外のすべて。
+  - 2026-12-10 に、個人の Max を契約したので、既定を TMLlab から個人に変えた。
 
   ```toml
-  # ~/Documents/personal/mise.local.toml
+  # ~/Documents/TMLlaboratory/mise.local.toml
   [env]
-  CLAUDE_ACCOUNT = "me"
+  CLAUDE_ACCOUNT = "lab"
   ```
 
-  新しく作った `mise.local.toml` は、`mise trust` するまで読まれず、書いていないのと同じ（TMLlab）になる。
-  読むときは、足りないツールを入れないようにしている（`MISE_EXEC_AUTO_INSTALL=0`）。mise が失敗したときは、警告を出して TMLlab で起動する。
+  新しく作った `mise.local.toml` は、`mise trust` するまで読まれず、書いていないのと同じ（個人）になる。
+  読むときは、足りないツールを入れないようにしている（`MISE_EXEC_AUTO_INSTALL=0`）。mise が失敗したときは、警告を出して個人で起動する。
 - **worktree の中では、元のリポジトリの設定を読む。** worktree は `~/.herdr/worktrees/<repo>/<branch>` にあり、上のフォルダの外になるため。
   元のリポジトリは `git rev-parse --git-common-dir` で探す。
 - **TMLlab は、設定フォルダを `~/.claude-tmllab` に分ける**（`CLAUDE_CONFIG_DIR`）。個人は、ふだんどおり `~/.claude`。
@@ -67,7 +66,7 @@
 
 ## TMLlab のアカウントに入る（最初の 1 回だけ）
 
-1. `~/Documents/nutmeg` など、TMLlab のフォルダで `claude` を起動する。
+1. `~/Documents/TMLlaboratory` の中で `claude` を起動する。
 2. `/login` を打ち、TMLlab のアカウントで入る。ログイン情報は `~/.claude-tmllab` の側に入り、個人のログイン情報は変わらない。
 3. `/status` で組織を、`/mcp` で claude.ai のコネクタが出ているかを見る。
 

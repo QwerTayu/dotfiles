@@ -168,13 +168,11 @@ GitHub.com → HTTPS → Yes → Login with a web browser の順に選ぶ。
 
 ### 7. Claude Code にログイン
 
-`claude` は、起動したフォルダでアカウントを選ぶラッパー（`claude/claude.sh`）を通る。何も書いていないフォルダでは TMLlab になるので、
-先に個人のフォルダを決めてから、そこで個人のアカウントに入る。仕組みと TMLlab への入り方は [`claude/readme.md`](claude/readme.md)。
+`claude` は、起動したフォルダでアカウントを選ぶラッパー（`claude/claude.sh`）を通る。何も書いていないフォルダでは個人になるので、
+まず `~` で個人のアカウントに入る。仕組みと TMLlab への入り方は [`claude/readme.md`](claude/readme.md)。
 
 ```sh
-mkdir -p ~/Documents/personal && cd ~/Documents/personal
-printf '[env]\nCLAUDE_ACCOUNT = "me"\n' > mise.local.toml && mise trust
-claude
+cd ~ && claude
 ```
 
 ブラウザが開くので Claude アカウント（有料プラン）でログインする。
