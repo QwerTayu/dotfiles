@@ -411,6 +411,7 @@ git push
 | Claude Code のログイン情報・履歴（`~/.claude.json` など） | 管理しない |
 | Claude Code の skill（`~/.claude/skills/`） | 中身は管理しない。`setup-agent-skills.sh` と `claude/skills.txt` で入れ直す |
 | Antigravity CLI（agy）から読む skill の一覧（`~/.gemini/config/skills.json`） | dotfiles-private（非公開。外す skill の名前に非公開のものが入るため）。`~/.claude/skills` を読ませる |
+| Antigravity CLI（agy）本体の設定（`~/.gemini/antigravity-cli/settings.json`） | 管理しない（設定保存時にファイルを置き換えるためシンボリックリンクが切れる） |
 
 ## メモ
 
