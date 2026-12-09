@@ -79,7 +79,20 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 |---|---|---|
 | PreToolUse（Bash・Write・Edit） | `guard.py` | 決まりに反するコマンドを打つ前に止める（下の表） |
 | PreToolUse（送信系の MCP：Slack・Gmail・Calendar） | `guard.py` | 確認の画面に、渡された引数を全部（宛先などを先に）出す |
+| PermissionRequest（全部） | `asklog.py` | Claude Code 自身が確認の画面を出すときに、何を聞かれたかを記録する（判定は返さない） |
+| PermissionDenied（全部） | `asklog.py` | auto mode の分類器が止めた操作と理由を記録する |
 | Stop | `worklog-check.sh` | 記録していないターンでファイルを書き換えたかコミットしていたら、工数の記録を 1 回促す |
+
+### 確認の画面と止めた操作の記録（asklog.py）
+
+どんな確認（ask）が何回出たか、何を止めた（deny）かを、あとで集計できるように 1 行ずつ残す（2026-12-09）。
+
+- 置き場所は `~/.local/state/claude-asks/asks.jsonl`（git に入れない）。集計は task-management-data の `scripts/asks.py`。
+- 記録するもの：時刻・`source`（`guard`：guard.py の判定、`prompt`：Claude Code 自身の確認、`auto`：auto mode の分類器が止めた）・`decision`（ask・deny・allow）・`kind`（guard.py の決まりの種類 `rm`・`push`・`gh`・`brew`・`send`・`secret` など、または `bash`・`write`・`edit`・`mcp:<サーバー>`）・道具・セッション・フォルダ・コマンドかパス（rm なら消すパスとその親のフォルダ）・理由。MCP は本文を入れず、送り先などの短い値だけ。
+- 秘密の値（guard.py の `SECRETS` に当たるもの）は「<伏せた: 種類>」にして書く。
+- 記録に失敗しても、guard.py の判定と確認の画面の動きは変わらない。PermissionRequest のフックは何も出力しない（判定を返すと、確認の画面の動きが変わるため）。
+- 確認の画面でユーザーが許したか断ったかは、フックでは分からない（公式の文書にそのイベントがない）。集計のとき、セッションの記録（transcript）でその呼び出しが実行されたかを見て推定する。settings の deny のルールで止めたものは、フックが呼ばれないので記録されない。
+- テストは `python3 -I -B claude/hooks/asklog_test.py`。guard_test.py も、テストの判定が本物の記録に入らないよう、記録の先を一時ファイルに向けている（環境変数 `CLAUDE_ASKLOG`）。
 
 `guard.py` が見るもの。決まりの文（CLAUDE.md・`~/.claude/rules/mistakes.md`）は残し、フックは読み落としたときの備えにする。
 

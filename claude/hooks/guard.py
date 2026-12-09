@@ -1574,6 +1574,12 @@ SEND_TOOLS = re.compile(
 # ---------- 判定 ----------
 
 def decide(d: dict) -> tuple[str, str] | None:
+    res = judge(d)
+    return res and res[:2]
+
+
+def judge(d: dict) -> tuple[str, str, str] | None:
+    """decide と同じ判定に、どの決まりに当たったか（種類。記録と集計に使う）を足して返す。"""
     tool = d.get("tool_name")
     inp = d.get("tool_input") or {}
     cwd = d.get("cwd") or os.getcwd()
@@ -1581,29 +1587,33 @@ def decide(d: dict) -> tuple[str, str] | None:
         cmd = inp.get("command", "")
         r = check_heredoc(cmd)
         if r:
-            return "deny", r + HEREDOC_HINT
+            return "deny", r + HEREDOC_HINT, "heredoc"
         r = check_secrets(cmd)
         if r:
-            return "deny", r
-        for r in (check_herdr(cmd), check_gws(cmd, cwd), check_branch(cmd, cwd)):
+            return "deny", r, "secret"
+        for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd))):
             if r:
-                return "deny", r
-        asks = [r for r in (check_brew(cmd), check_rm(cmd, cwd), explain_push(cmd, cwd, skip_temp=True),
-                            explain_gh(cmd, cwd), explain_unreadable(cmd, cwd)) if r]
-        asks = asks or [r for r in (explain_opaque(cmd, cwd),) if r]
+                return "deny", r, kind
+        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("rm", check_rm(cmd, cwd)),
+                                    ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
+                                    ("unreadable", explain_unreadable(cmd, cwd))) if r]
+        asks = asks or [(k, r) for k, r in (("opaque", explain_opaque(cmd, cwd)),) if r]
         if asks:
+            kind = "+".join(k for k, _ in asks)
             r = needs_description(inp)
-            return ("deny", r) if r else ("ask", "\n  ".join(asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd))
+            if r:
+                return "deny", r, f"description:{kind}"  # 説明がないので止めた。何で聞くはずだったかも残す
+            return "ask", "\n  ".join(r for _, r in asks) + "\n  このコマンドの中身：" + summarize(cmd, cwd), kind
         r = allow_trusted(cmd, cwd)
         if r:
-            return "allow", r  # auto モードの判断でも止めず、確認の画面も出さない
+            return "allow", r, "trusted-push"  # auto モードの判断でも止めず、確認の画面も出さない
     elif tool in ("Write", "Edit"):
         text = inp.get("content", "") + inp.get("new_string", "")
         r = check_secrets(text)
         if r:
-            return "deny", r
+            return "deny", r, "secret"
     elif tool and SEND_TOOLS.fullmatch(tool):
-        return "ask", explain_mcp(tool, inp)
+        return "ask", explain_mcp(tool, inp), "send"
     return None
 
 
@@ -1622,19 +1632,26 @@ def main():
         print(f"guard.py: 入力を読めない：{type(e).__name__}", file=sys.stderr)
         sys.exit(1)
     try:
-        res = decide(d)
+        res = judge(d)
     except Exception as e:
         print(f"guard.py: {e}", file=sys.stderr)
         # ほかの操作は、フックの失敗で作業を止めない。push・gh・送信は settings のルールがないので、落ちても聞く（2026-12-04）
         try:
-            res = ("ask", f"guard.py が落ちたので、中身を説明できない（{type(e).__name__}: {e}）。コマンドを見て判断する") \
-                if fail_closed(d) else None
+            res = ("ask", f"guard.py が落ちたので、中身を説明できない（{type(e).__name__}: {e}）。コマンドを見て判断する",
+                   "crash") if fail_closed(d) else None
         except Exception:
             res = None
         if not res:
             return
     if res:
-        decision, reason = res
+        decision, reason, kind = res
+        try:  # 記録（asklog.py）が壊れていても、判定は返す
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I では、このフォルダが読み込み先にない
+            sys.dont_write_bytecode = True  # dotfiles の中に __pycache__ を作らない
+            import asklog
+            asklog.record(d, "guard", decision, kind, reason)
+        except Exception as e:
+            print(f"guard.py: 記録できない：{type(e).__name__}: {e}", file=sys.stderr)
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,
