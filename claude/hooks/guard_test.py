@@ -313,6 +313,21 @@ class Rm(unittest.TestCase):
         finally:
             guard.in_temp = orig
 
+    def test_regenerable_prefix_must_be_ignored(self):
+        # レビュー R4：追跡している build/ の中の、別の行（*.env）で無視しているファイルは、作り直せる生成物ではない
+        import subprocess
+        r = tempfile.mkdtemp()
+        run = lambda *a: subprocess.run(["git", "-C", r, *a], capture_output=True, check=True)
+        run("init", "-q")
+        for rel, text in ((".gitignore", "*.env\nnode_modules/\n"), ("tools/build/keep.txt", "k"),
+                          ("tools/build/prod.env", "SECRET=1"), ("tools/build/node_modules/x.js", "")):
+            os.makedirs(os.path.dirname(os.path.join(r, rel)), exist_ok=True)
+            Path(r, rel).write_text(text)
+        run("add", ".gitignore", "tools/build/keep.txt")
+        run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i")
+        self.assertFalse(guard.reversible(os.path.join(r, "tools/build/prod.env")))
+        self.assertTrue(guard.reversible(os.path.join(r, "tools/build/node_modules")))
+
     def test_session_made(self):
         # 2026-12-11：このセッションで作ったファイルは聞かない（probe-tmp.mjs・zz-repro.test.ts のような使い捨て）
         import json, subprocess, time, datetime

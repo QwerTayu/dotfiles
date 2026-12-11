@@ -1010,8 +1010,11 @@ def reversible(p: str) -> bool:
     if real == root or os.path.exists(os.path.join(real, ".git")) or not real.startswith(root + os.sep):
         return False  # リポジトリそのもの・入れ子のリポジトリ（.git ごと消える）
     rel = os.path.relpath(real, root)
-    if any(REGENERABLE.fullmatch(part) for part in rel.split(os.sep)):
-        return git_run(root, "check-ignore", "-q", rel).returncode == 0
+    parts = rel.split(os.sep)
+    # 名前が当たった部分までのパス（tools/build）そのものが無視されているときだけ、作り直せる生成物とみなす
+    if any(REGENERABLE.fullmatch(part) and git_run(root, "check-ignore", "-q", os.path.join(*parts[:i + 1])).returncode == 0
+           for i, part in enumerate(parts)):
+        return True
     tracked = git_run(root, "ls-files", "--", rel)
     status = git_run(root, "status", "--porcelain", "--ignored", "--", rel)
     return bool(tracked.stdout.strip()) and tracked.returncode == 0 and status.returncode == 0 and not status.stdout.strip()
