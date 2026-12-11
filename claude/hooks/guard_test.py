@@ -487,6 +487,11 @@ class PersonalPush(unittest.TestCase):
         guard.scan_patterns = lambda: [("秘密の言葉", __import__("re").compile("秘密の名前"))]
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_diff_line_in_message(self):
+        # レビュー R8：メッセージに差分を貼ると、その後ろのメッセージを調べなくなっていた
+        self.commit("b.txt", "hello\n", "add b\n\ndiff --git a/x b/x\nmoved from /Users/me/tmp")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")

@@ -1393,10 +1393,13 @@ def push_range(path: str, remote: str, src: str, dst: str) -> tuple[str, str] | 
 def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: bool = True) -> list[str]:
     """送るコミットの作者・メッセージ・ファイル名・足した行から、秘密の値と漏らしたくない言葉を探す。
     当たった文字そのものは返さない（確認の画面と記録に残さない）。"""
-    text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--format=@@commit %h%n%an <%ae>%n%cn <%ce>%n%B", f"{base}..{src}")
-    if text is None:
+    # メッセージ・作者・コミッターは、差分と別に取る。メッセージに「diff --git 」の行があっても、差分と取り違えない（レビュー R8）
+    meta = git_out(path, "log", "--no-color", "--format=%an <%ae>%n%cn <%ce>%n%B", f"{base}..{src}")
+    text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--diff-merges=first-parent", "--no-color", "--no-ext-diff",
+                   "--format=@@commit %h", f"{base}..{src}")
+    if text is None or meta is None:
         return ["送るコミットを読み取れない"]
-    keep, in_diff = [], False
+    keep, in_diff = [meta], False
     for line in text.splitlines():
         if line.startswith("@@commit "):
             in_diff = False
