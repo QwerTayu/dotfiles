@@ -105,6 +105,10 @@
           {
             "type": "command",
             "command": "$HOME/dotfiles/claude/hooks/worklog-check.sh"
+          },
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/verify.py"
           }
         ]
       }

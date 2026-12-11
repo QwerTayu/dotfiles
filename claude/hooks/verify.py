@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Stop フック：確かめていないことを、確かめたように言って終えるのを 1 回差し戻す。
+
+mistakes.md の「確かめていないことを、確かめたように言わない」（2026-10-17〜、20 日以上くり返した）を、
+pstack の Prove It Works（完了と言う前に実物で確かめる）にならって形にした（2026-12-11）。
+
+見分け方（大まかでよい。差し戻しは 1 回だけなので、外れても 1 往復で済む）：
+- 最後の返事に「直りました・動きました・反映されました」などの完了の言葉がある。
+- このターンでファイルを書き換え（Edit・Write など）、そのあとに確かめる呼び出し（Bash・Read・MCP など）が 1 つもない。
+- 返事に「確かめていない・未確認・推測」とラベルがあれば、差し戻さない。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+
+CHANGE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+CLAIM = re.compile(r"(?:直り|動き|反映され|解消し|解消され|通り|成功し|開き|表示され)ました"
+                   r"|直った|動いた|動いています|動くようになり|反映されています|問題なく動|正しく動")
+LABEL = re.compile(r"確かめていない|確かめていません|未確認|推測|試していない|試していません")
+
+
+def is_prompt(e: dict) -> bool:
+    """ユーザーの入力（ツールの結果ではないもの）か。"""
+    if e.get("type") != "user" or e.get("isMeta"):
+        return False
+    c = (e.get("message") or {}).get("content")
+    return isinstance(c, str) or (isinstance(c, list) and not any(b.get("type") == "tool_result" for b in c if isinstance(b, dict)))
+
+
+def blocks(e: dict) -> list[dict]:
+    c = (e.get("message") or {}).get("content")
+    return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+
+
+def last_turn(entries: list[dict]) -> list[dict]:
+    start = max((i for i, e in enumerate(entries) if is_prompt(e)), default=-1)
+    return [e for e in entries[start + 1:] if e.get("type") == "assistant"]
+
+
+def judge(turn: list[dict], last_message: str | None = None) -> str | None:
+    """差し戻す理由。差し戻さないなら None。"""
+    steps = [b for e in turn for b in blocks(e) if b.get("type") in ("text", "tool_use")]
+    last_tool = max((i for i, b in enumerate(steps) if b["type"] == "tool_use"), default=-1)
+    text = last_message if last_message is not None else "".join(b.get("text", "") for b in steps[last_tool + 1:] if b["type"] == "text")
+    m = CLAIM.search(text)
+    if not m or LABEL.search(text):
+        return None
+    tools = [b.get("name", "") for b in steps if b["type"] == "tool_use"]
+    changed = [i for i, n in enumerate(tools) if n in CHANGE_TOOLS]
+    if not changed or any(n not in CHANGE_TOOLS for n in tools[changed[-1] + 1:]):
+        return None
+    return (f"返事に「{m.group(0)}」とあるが、最後にファイルを書き換えたあと、確かめる操作（コマンド・読み直し・画面）をしていない。"
+            "実物で確かめてから言うか、「確かめていない（推測）」と書いて確かめ方を添えてから終える"
+            "（mistakes.md「確かめていないことを、確かめたように言わない」）。")
+
+
+def load(path: str) -> list[dict]:
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def main():
+    try:
+        d = json.load(sys.stdin)
+        path = d.get("transcript_path")
+        if d.get("stop_hook_active") or not path or not os.path.exists(path):
+            return
+        reason = judge(last_turn(load(path)), d.get("last_assistant_message"))
+        if not reason:
+            return
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            sys.dont_write_bytecode = True
+            import asklog
+            asklog.record(d, "verify", "block", "claim", reason)
+        except Exception as e:
+            print(f"verify.py: 記録できない：{type(e).__name__}: {e}", file=sys.stderr)
+        print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+    except Exception as e:  # フックの失敗で作業を止めない
+        print(f"verify.py: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

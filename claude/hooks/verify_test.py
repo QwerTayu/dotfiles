@@ -1,0 +1,89 @@
+"""verify.py のテスト。`python3 -I claude/hooks/verify_test.py` で走らせる。"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True  # dotfiles の中に __pycache__ を作らない
+import verify  # noqa: E402
+
+os.environ["CLAUDE_ASKLOG"] = os.path.join(tempfile.mkdtemp(prefix="verify-test-"), "asks.jsonl")
+
+
+def user(text):
+    return {"type": "user", "message": {"content": text}}
+
+
+def result():
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}}
+
+
+def tool(name):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": {}}]}}
+
+
+def say(text):
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+
+def turn(*entries):
+    return verify.last_turn([user("前の依頼"), tool("Edit"), result(), say("前の返事"), user("直して"), *entries])
+
+
+class Judge(unittest.TestCase):
+    def test_claim_after_edit_without_check(self):
+        # 2026-10-17〜11-26 の形：書き換えただけで「直りました」と言う
+        self.assertIn("直りました", verify.judge(turn(tool("Edit"), result(), say("直りました。"))))
+
+    def test_checked_after_edit(self):
+        self.assertIsNone(verify.judge(turn(tool("Edit"), result(), tool("Bash"), result(), say("テストが通りました。"))))
+
+    def test_check_before_edit_only(self):
+        # 確かめたのが書き換えの前だけなら、差し戻す
+        self.assertIsNotNone(verify.judge(turn(tool("Bash"), result(), tool("Write"), result(), say("反映されました。"))))
+
+    def test_labeled(self):
+        self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（確かめていない。推測）。"))))
+
+    def test_no_claim(self):
+        self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("書き換えました。"))))
+
+    def test_no_change_in_turn(self):
+        # 前のターンの書き換えは数えない
+        self.assertIsNone(verify.judge(turn(say("前の修正で直りました。"))))
+
+    def test_only_final_text(self):
+        # 途中の独り言ではなく、最後の返事だけを見る
+        self.assertIsNone(verify.judge(turn(say("直りましたか確かめます"), tool("Edit"), result(), say("書き換えました。"))))
+
+    def test_last_message_field(self):
+        self.assertIsNotNone(verify.judge(turn(tool("Edit"), result()), "動きました"))
+
+
+class Main(unittest.TestCase):
+    def run_hook(self, entries, **extra):
+        p = Path(tempfile.mkdtemp(), "t.jsonl")
+        p.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries))
+        d = {"transcript_path": str(p), "hook_event_name": "Stop", **extra}
+        return subprocess.run([sys.executable, "-I", str(HERE / "verify.py")], input=json.dumps(d),
+                              capture_output=True, text=True, env=os.environ)
+
+    def test_blocks_once(self):
+        entries = [user("直して"), tool("Edit"), result(), say("直りました。")]
+        out = self.run_hook(entries)
+        self.assertEqual(json.loads(out.stdout)["decision"], "block")
+        self.assertEqual(self.run_hook(entries, stop_hook_active=True).stdout, "")
+
+    def test_broken_input_does_not_block(self):
+        out = subprocess.run([sys.executable, "-I", str(HERE / "verify.py")], input="{", capture_output=True, text=True)
+        self.assertEqual(out.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
