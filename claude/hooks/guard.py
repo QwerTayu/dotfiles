@@ -1397,7 +1397,13 @@ def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: b
     meta = git_out(path, "log", "--no-color", "--format=%an <%ae>%n%cn <%ce>%n%B", f"{base}..{src}")
     text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--remerge-diff", "--no-color", "--no-ext-diff",
                    "--format=@@commit %h", f"{base}..{src}")
-    if text is None or meta is None:
+    # git は octopus マージ（親が 3 つ以上）の remerge-diff を作らないので、それだけは first-parent の差分で調べる
+    octopus = git_out(path, "rev-list", "--min-parents=3", f"{base}..{src}")
+    for sha in (octopus or "").split():
+        diff = git_out(path, "-c", "core.quotePath=false", "show", "--diff-merges=first-parent", "--no-color", "--no-ext-diff",
+                       "--format=@@commit %h", sha)
+        text = None if diff is None or text is None else text + "\n" + diff
+    if text is None or meta is None or octopus is None:
         return ["送るコミットを読み取れない"]
     keep, in_diff = [meta], False
     for line in text.splitlines():

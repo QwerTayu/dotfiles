@@ -549,6 +549,24 @@ class PersonalPush(unittest.TestCase):
         for cmd in ("git push origin refs/heads/main:refs/heads/main", "git push origin HEAD:refs/heads/main"):
             self.assertEqual(self.judge(cmd)[0], "allow", cmd)
 
+    def test_octopus_merge_scanned(self):
+        # 2 回目の確かめ役の指摘：git は octopus マージの remerge-diff を作らないので、中だけで足した行を見落としていた
+        for b in ("x", "y"):
+            self.git("switch", "-q", "-c", b, "main")
+            self.commit(f"{b}.txt", f"{b}\n", b)
+        self.git("switch", "-q", "main")
+        self.commit("m.txt", "m\n", "m")  # main も進めておかないと、早送りされて親が 2 つのマージになる
+        self.git("merge", "-q", "--no-commit", "x", "y")
+        self.git("commit", "-qm", "octopus")
+        self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 3)
+        self.assertEqual(self.judge("git push")[0], "allow")  # 中で何も足していなければ、今までどおり聞かない
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.git("merge", "-q", "--no-commit", "x", "y")
+        Path(self.r, "octo.txt").write_text("octo /Users/leak/o\n")
+        self.git("add", "octo.txt")
+        self.git("commit", "-qm", "octopus")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
