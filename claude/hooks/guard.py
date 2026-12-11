@@ -1021,6 +1021,7 @@ class SessionMade:
     """このセッションで作ったファイルか（2026-12-11、ユーザーが「聞かなくていい」と決めた）。
     作ったとみなすのは、git で管理していない、作られた時刻がセッションの始まりより後、かつ
     このセッションで Write したパスか、ほかの Bash のコマンドに名前が出てきたもの。
+    始まりは、セッションの最初か、最後にコンパクションした時刻の遅いほう（2026-12-11。要約で中身を覚えていないものは数えない）。
     フォルダは、中身が全部この条件の時刻より後のときだけ。会話の記録は、要るときに 1 回だけ読む。"""
 
     def __init__(self, transcript: str | None, tool_use_id: str | None = None):
@@ -1041,9 +1042,10 @@ class SessionMade:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if self.start is None and e.get("timestamp"):
+                if e.get("timestamp") and (self.start is None or e.get("subtype") == "compact_boundary"):
                     try:
-                        self.start = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                        t = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                        self.start = t if self.start is None else max(self.start, t)
                     except ValueError:
                         pass
                 c = (e.get("message") or {}).get("content") if e.get("type") == "assistant" else None
@@ -1272,7 +1274,7 @@ def safe_companion(sh: Shell, c: Cmd, root: str) -> bool:
     if c.name == "git":
         path, sub, gargs, _ = git_parts(c)
         allowed = SAFE_GIT.get(sub)
-        if allowed is None or not plain_git(c) or not git_sure(c) or trusted_root(path) != root:
+        if allowed is None or not plain_git(c) or not git_sure(c) or repo_root(path) != root:
             return False
         gargs = [p for a in gargs for p in (["-" + ch for ch in a[1:]] if re.fullmatch(r"-[qam]{2,}", a) else [a])]  # -qam を -q -a -m に
         i = 0
@@ -1331,6 +1333,142 @@ def allow_trusted(cmd: str, cwd: str) -> str | None:
     if not all(c in pushes or safe_companion(sh, c, root) for c in sh.cmds):
         return None
     return f"確認なしで push してよいリポジトリ（task-management-data）への push（{len(pushes)} 回）"
+
+
+def repo_root(path: str) -> str | None:
+    """worktree でも、元のリポジトリのフォルダ。"""
+    common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(os.path.dirname(common) if common.endswith("/.git") else common) if common else None
+
+
+# ---------- 個人のリポジトリへの push：漏れを調べ、なければ聞かない ----------
+# push が怖いのは個人情報が漏れることなので、送るコミットを調べて何もなければ聞かない（2026-12-11、ユーザーが決めた）。
+# Organization のリポジトリ（どのブランチでも）・force・タグ・削除・まとめての push は、今までどおり聞く。
+OWNER = "QwerTayu"
+PERSONAL_URL = re.compile(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/){OWNER}/([A-Za-z0-9._-]+?)(?:\.git)?/?")
+SCAN_LIST = os.path.expanduser("~/dotfiles-private/claude/push-scan.txt")  # 言葉のリスト自体が個人情報なので、非公開の側に置く
+PLAIN_PUSH_FLAGS = {"-q", "--quiet", "-u", "--set-upstream", "-v", "--verbose", "--porcelain", "--no-progress"}
+
+
+def scan_patterns(path: str = SCAN_LIST) -> list | None:
+    """漏らしたくない言葉。1 行 1 つの正規表現で、「 # 」から後はその説明。ファイルがなければ None。"""
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return None
+    out = []
+    for line in lines:
+        pat, _, note = line.partition(" # ")
+        if pat.strip() and not pat.lstrip().startswith("#"):
+            out.append((note.strip() or "個人情報", re.compile(pat.strip(), re.I)))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def repo_private(name: str) -> bool | None:
+    """GitHub のリポジトリが非公開か。分からなければ None（公開として扱う）。"""
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", ".private"], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return {"true": True, "false": False}.get(r.stdout.strip()) if r.returncode == 0 else None
+
+
+def push_range(path: str, remote: str, src: str, dst: str) -> tuple[str, str] | None:
+    """送るコミットの範囲（base..src）。手元のブランチでない（タグなど）か、読めなければ None。"""
+    if git_out(path, "rev-parse", "--verify", "-q", f"refs/tags/{src}") or not git_out(path, "rev-parse", "--verify", "-q", f"refs/heads/{src}"):
+        return None
+    target = f"{remote}/{dst}"
+    base = target if git_out(path, "rev-parse", "--verify", "-q", f"refs/remotes/{target}") else (
+        git_out(path, "rev-parse", "--abbrev-ref", f"{remote}/HEAD") or f"{remote}/main")
+    return (base, src) if git_out(path, "rev-parse", "--verify", "-q", base) else None
+
+
+def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: bool = True) -> list[str]:
+    """送るコミットの作者・メッセージ・ファイル名・足した行から、秘密の値と漏らしたくない言葉を探す。
+    当たった文字そのものは返さない（確認の画面と記録に残さない）。"""
+    text = git_out(path, "log", "-p", "--no-color", "--no-ext-diff", "--format=@@commit %h%n%an <%ae>%n%B", f"{base}..{src}")
+    if text is None:
+        return ["送るコミットを読み取れない"]
+    keep, in_diff = [], False
+    for line in text.splitlines():
+        if line.startswith("@@commit "):
+            in_diff = False
+        elif line.startswith("diff --git "):
+            in_diff = True
+        elif in_diff and not line.startswith(("+", "Binary files")):
+            continue  # 消した行・前後の行は、送っても新しく漏れるものではない
+        keep.append(line)
+    body = "\n".join(keep)
+    found = [name for name, pat in SECRETS if any(is_secret(name, m) for m in re.finditer(pat, body))]
+    found += [note for note, rx in patterns or [] if rx.search(body)]
+    if binaries and re.search(r"(?m)^Binary files", body):
+        found.append("画像などのバイナリ（中身を調べられない）")
+    return found
+
+
+def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
+    """個人のリポジトリへのふつうの push なら (リポジトリ名, フォルダ, 送る範囲の一覧)。そうでなければ None。"""
+    path, sub, args, _ = git_parts(c)
+    if sub != "push" or not plain_git(c) or c.loop:
+        return None
+    pos, flags = push_args(args)
+    if not flags <= PLAIN_PUSH_FLAGS or [a for a in args if not a.startswith("-")] != pos:
+        return None
+    urls = push_urls(sh, c)
+    matches = [PERSONAL_URL.fullmatch(u) for u, _ in urls or []]
+    if not matches or not all(matches) or len({m.group(1) for m in matches}) != 1:
+        return None
+    current = git_out(path, "branch", "--show-current")
+    remote, specs = (pos[0] if pos else None), pos[1:]
+    if not specs:
+        up_remote = current and git_out(path, "config", f"branch.{current}.remote")
+        merge = current and git_out(path, "config", f"branch.{current}.merge")
+        if not up_remote or up_remote == "." or not merge or re.sub("^refs/heads/", "", merge) != current:
+            return None
+        remote, specs = remote or up_remote, [current]
+    ranges = []
+    for spec in specs:
+        if spec.startswith("+") or "$" in spec:
+            return None
+        src, _, dst = spec.partition(":")
+        src = current if src == "HEAD" else src
+        dst = re.sub("^refs/heads/", "", dst or src)
+        dst = current if dst == "HEAD" else dst
+        r = src and dst and remote and push_range(path, remote, src, dst)
+        if not r:
+            return None
+        ranges.append(r)
+    return matches[0].group(1), path, ranges
+
+
+def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
+    """個人のリポジトリへのふつうの push だけのコマンドなら、送るコミットを調べて ("allow", 説明) か ("ask", 見つかったもの)。
+    そうでなければ None（今までどおり explain_push で聞く）。"""
+    sh = parse(cmd, cwd)
+    if not sh or sh.opaque or sh.funcs or sh.tainted or sh.reads or not sh.written <= {"/dev/null"}:
+        return None
+    pushes = [c for c in sh.cmds if c.name == "git" and git_parts(c)[1] == "push"]
+    infos = [personal_push(sh, c) for c in pushes]
+    if not pushes or not all(infos):
+        return None
+    roots = {repo_root(i[1]) for i in infos}
+    root = roots.pop() if len(roots) == 1 else None
+    # 同じコマンドでコミットを作ると、作る前の今は中身を調べられないので、一緒に打つものはコミットを作らないものだけ
+    if not root or not all(c in pushes or (safe_companion(sh, c, root) and not (c.name == "git" and git_parts(c)[1] in MAKES_COMMITS))
+                           for c in sh.cmds):
+        return None
+    patterns, found = scan_patterns(), []
+    for name, path, ranges in infos:
+        private = repo_private(name)
+        if not private and patterns is None:
+            found.append(f"漏らしたくない言葉のリスト（{SCAN_LIST}）を読めない")
+        for base, src in ranges:
+            found += scan_push(path, base, src, None if private else patterns, binaries=not private)
+    names = "・".join(sorted({i[0] for i in infos}))
+    if found:
+        return "ask", f"{names} へ送るコミットに、次のものが入っているかもしれない：{'・'.join(dict.fromkeys(found))}。中身を見て判断する"
+    return "allow", f"個人のリポジトリ（{names}）へのふつうの push。送るコミットに秘密の値・個人情報は見つからなかった"
 
 
 CURRENT = re.compile(r"\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\s*\)")
@@ -1743,9 +1881,13 @@ def judge(d: dict) -> tuple[str, str, str] | None:
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
+        pp = judge_personal_push(cmd, cwd)
+        if pp and pp[0] == "allow":
+            return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
         asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
+        asks += [("scan", pp[1])] if pp else []
         asks = asks or [(k, r) for k, r in (("opaque", explain_opaque(cmd, cwd)),) if r]
         if asks:
             kind = "+".join(k for k, _ in asks)

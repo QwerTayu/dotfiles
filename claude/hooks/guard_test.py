@@ -360,6 +360,83 @@ class Rm(unittest.TestCase):
         self.assertEqual(self.bash("rm ~/x", desc="")[0], "deny")
 
 
+class PersonalPush(unittest.TestCase):
+    """個人のリポジトリへの push は、送るコミットに秘密の値・個人情報がなければ聞かない（2026-12-11）。"""
+
+    def setUp(self):
+        import subprocess
+        self.r = tempfile.mkdtemp()
+        self.git = lambda *a: subprocess.run(["git", "-C", self.r, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", *a],
+                                             capture_output=True, text=True, check=True).stdout.strip()
+        self.git("init", "-q", "-b", "main")
+        self.commit("a.txt", "base\n/Users/old/path\n", "base")
+        self.git("remote", "add", "origin", "https://github.com/QwerTayu/sample.git")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("config", "branch.main.remote", "origin")
+        self.git("config", "branch.main.merge", "refs/heads/main")
+        self.saved = guard.scan_patterns, guard.repo_private
+        guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"/Users/[A-Za-z]", 2))]
+        guard.repo_private = lambda name: False
+
+    def tearDown(self):
+        guard.scan_patterns, guard.repo_private = self.saved
+
+    def commit(self, name, text, msg):
+        Path(self.r, name).write_text(text)
+        self.git("add", name)
+        self.git("commit", "-qm", msg)
+
+    def judge(self, cmd):
+        return guard.judge({"tool_name": "Bash", "cwd": self.r, "tool_input": {"command": cmd, "description": "push する"}})
+
+    def test_clean_push_allowed(self):
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push", "git push -u origin main", "git push origin HEAD", "git push 2>&1 | tail -1"):
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_work_branch_allowed(self):
+        self.git("switch", "-q", "-c", "feat")
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertEqual(self.judge("git push -u origin feat")[0], "allow")
+
+    def test_found_asks(self):
+        self.commit("b.txt", "see /Users/someone/x\n", "add b")
+        r = self.judge("git push")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("手元のホームのパス", r[1])
+        self.assertNotIn("/Users/someone", r[1])  # 当たった文字そのものは画面に出さない
+
+    def test_message_and_secret(self):
+        self.commit("b.txt", "x\n", "add b\n\n- moved from /Users/me/tmp")  # 本文の「- 」で始まる行も見る
+        self.assertIn("手元のホームのパス", self.judge("git push")[1])
+        self.git("reset", "-q", "--hard", "origin/main")
+        self.commit("c.txt", "token=" + FAKE_GH + "\n", "add c")
+        self.assertIn("GitHub のトークン", self.judge("git push")[1])
+
+    def test_removed_lines_not_counted(self):
+        self.commit("a.txt", "base\n", "drop old path")  # /Users/old/path を消すだけ
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_private_repo_skips_personal_list(self):
+        guard.repo_private = lambda name: True
+        self.commit("b.txt", "see /Users/someone/x\n", "add b")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_still_asks(self):
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("tag", "v1")
+        for cmd in ("git push --force", "git push -f origin main", "git push origin +main", "git push origin v1", "git push --tags",
+                    "git push origin --delete old", "git push --all", "git commit -qam x && git push", "for i in 1; do git push; done"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+        self.git("remote", "set-url", "origin", "https://github.com/nutfes/sample.git")  # Organization はどのブランチでも聞く
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_missing_list_asks(self):
+        guard.scan_patterns = lambda: None
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertIn("リスト", self.judge("git push")[1])
+
+
 class RuleTable(unittest.TestCase):
     """mistakes.md の「強制」の行に書いた関数が、本当にあるか（pstack の /correct の rule table。2026-12-11）。"""
     MISTAKES = Path.home() / ".claude/rules/mistakes.md"
