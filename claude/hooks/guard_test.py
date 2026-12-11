@@ -471,6 +471,16 @@ class PersonalPush(unittest.TestCase):
         self.commit("b.txt", "hello\n", "add b")
         self.assertNotEqual(self.judge("git push")[0], "allow")
 
+    def test_committer_scanned(self):
+        # レビュー R6：cherry-pick・rebase などで作者とコミッターが違うとき、コミッターも調べる
+        import subprocess
+        Path(self.r, "b.txt").write_text("hello\n")
+        self.git("add", "b.txt")
+        subprocess.run(["git", "-C", self.r, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-qm", "add b"],
+                       env={**os.environ, "GIT_COMMITTER_NAME": "c", "GIT_COMMITTER_EMAIL": "x@Users/me"}, check=True)
+        guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"@Users/me"))]
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
