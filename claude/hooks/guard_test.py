@@ -320,6 +320,31 @@ class Rm(unittest.TestCase):
         self.assertEqual(self.bash("rm ~/x", desc="")[0], "deny")
 
 
+class RuleTable(unittest.TestCase):
+    """mistakes.md の「強制」の行に書いた関数が、本当にあるか（pstack の /correct の rule table。2026-12-11）。"""
+    MISTAKES = Path.home() / ".claude/rules/mistakes.md"
+    FILES = {"guard.py": Path(__file__).resolve().parent / "guard.py",
+             "verify.py": Path(__file__).resolve().parent / "verify.py",
+             "worklog.py": Path.home() / "Documents/task-management-data/scripts/worklog.py"}
+
+    def test_enforcers_exist(self):
+        import re
+        if not self.MISTAKES.exists():
+            self.skipTest("mistakes.md がない")
+        lines = [l for l in self.MISTAKES.read_text().splitlines() if l.startswith("- **強制**")]
+        self.assertTrue(lines)
+        lines = [l for l in lines if not l.startswith("- **強制**：なし")]  # 「なし」の行は、候補を書いてよい
+        self.assertTrue(lines)
+        for line in lines:
+            current = None
+            for name in re.findall(r"`([^`]+)`", line):
+                if name.endswith(".py"):
+                    self.assertIn(name, self.FILES, line)
+                    current = self.FILES[name]
+                elif current and current.exists():
+                    self.assertTrue(re.search(rf"(?m)^def {re.escape(name)}\(", current.read_text()), f"{current.name} に {name} がない：{line}")
+
+
 class Summary(unittest.TestCase):
     def test_summarize(self):
         s = guard.summarize(Rm.SCREEN)

@@ -109,6 +109,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
 - テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
+- `mistakes.md` の各項目の「強制」の行に書いた関数（`guard.py` の `check_heredoc` など）が本当にあるかを、`guard_test.py` の `RuleTable` が確かめる。関数の名前を変えたら、`mistakes.md` も直す。
 
 ### 確かめずに完了と言うのを差し戻す（verify.py）
 
