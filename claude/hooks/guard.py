@@ -1901,6 +1901,9 @@ def judge(d: dict) -> tuple[str, str, str] | None:
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
+        r = allow_trusted(cmd, cwd)
+        if r:
+            return "allow", r, "trusted-push"  # 調べずに許すと決めたリポジトリを、先に見る（レビュー R10）
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない

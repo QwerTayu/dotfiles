@@ -502,6 +502,18 @@ class PersonalPush(unittest.TestCase):
         self.assertNotEqual(self.judge("git push")[0], "allow")
         self.assertNotEqual(self.judge("git push origin")[0], "allow")
 
+    def test_trusted_repo_not_scanned(self):
+        # レビュー R10：調べずに許すと決めたリポジトリ（task-management-data）は、gh api が失敗しても聞かない
+        import re
+        saved = guard.TRUSTED_PUSH
+        guard.TRUSTED_PUSH = [(self.r, re.compile(r"https://github\.com/QwerTayu/sample\.git"))]
+        guard.repo_info = lambda name: (None, None)
+        try:
+            self.commit("b.txt", "see /Users/someone/x\n", "add b")
+            self.assertEqual(self.judge("git push")[::2], ("allow", "trusted-push"))
+        finally:
+            guard.TRUSTED_PUSH = saved
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
