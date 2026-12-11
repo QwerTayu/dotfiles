@@ -31,7 +31,7 @@ fi
 list="$DOTFILES/claude/skills.txt"
 if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  trap 'rc=$?; rm -rf "$tmp"; exit $rc' EXIT  # bash 3.2 では、trap の終了コードが元の失敗を上書きするので残す
   while read -r repo path pin _; do
     case "$repo" in ''|'#'*) continue ;; esac
     name="$(basename "$path")"
@@ -48,12 +48,12 @@ if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
     skillspector scan "$tmp/$name" --no-llm </dev/null || status=$?
     case " ${SKILL_SCAN_ALLOW:-} " in *" $name "*) allow=1 ;; *) allow=0 ;; esac
     if [ "$status" -ne 0 ] && [ "$allow" -ne 1 ]; then
-      echo "skill: $name (入れなかった: skillspector の終了コード $status。上の指摘を読み、入れるなら SKILL_SCAN_ALLOW=\"$name\" を付けて実行し直す)"
+      echo "skill: $name (入れなかった: skillspector の終了コード ${status}。上の指摘を読み、入れるなら SKILL_SCAN_ALLOW=\"$name\" を付けて実行し直す)"
       rm -rf "${tmp:?}/$name"
       continue
     fi
     mv "$tmp/$name" "$SKILLS/$name"
-    echo "skill: $name ($repo、skillspector の終了コード $status)"
+    echo "skill: $name (${repo}、skillspector の終了コード ${status})"
   done < "$list"
 fi
 
