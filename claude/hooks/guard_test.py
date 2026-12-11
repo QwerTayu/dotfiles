@@ -186,15 +186,15 @@ class SkillInstall(unittest.TestCase):
                   "claude plugins i foo@bar", "cd ~/dotfiles && claude plugin install --scope user foo@bar",
                   # claude のグローバルのフラグ（値を取るものも）が前にあっても見る
                   "claude --settings x.json plugin install foo@bar", "claude --debug plugin install foo@bar",
-                  # 更新・有効にするのも、調べていない中身が動き出す
-                  "claude plugin update foo@bar", "claude plugin enable foo@bar"):
+                  # 更新するのも、調べていない中身が入る
+                  "claude plugin update foo@bar"):
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("skills.txt", r[1], c)
-            self.assertRegex(r[1], r"（plugins? (install|i|update|enable|marketplace add)", c)
+            self.assertRegex(r[1], r"（plugins? (install|i|update|marketplace add)", c)
 
     def test_plugin_ok(self):
-        for c in ("claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
+        for c in ("claude plugin enable foo@bar", "claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
                   "claude plugin list", "echo claude plugin install x"):
             self.assertIsNone(self.judge(c), c)
 
