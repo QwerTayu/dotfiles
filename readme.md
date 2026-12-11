@@ -485,7 +485,7 @@ git push
     点数が 50 を超えたら（`skillspector` の終了コード 1）・調べられなかったら入れない。
     指摘を読んで入れてよいと決めたら、`SKILL_SCAN_ALLOW="<名前>" ./setup-agent-skills.sh` で入れる。
     `skillspector` がなければ入れずに飛ばす（新しい Mac では `brew bundle` のあとに実行し直す）。
-    Claude が `claude plugin install`・`gh skill install`・`npx skills add` で直接入れようとしたら（`git clone`・`cp` などで `~/.claude/skills` に置く形、`gh skill update`、`claude plugin update`・`enable` も）、`claude/hooks/guard.py` が止めるか聞く。
+    Claude が `claude plugin install`・`gh skill install`・`npx skills add` で直接入れようとしたら（`git clone`・`cp` などで `~/.claude/skills` に置く形、`gh skill update`、`claude plugin update` も）、`claude/hooks/guard.py` が止めるか聞く。
     `gh skill` には lockfile も削除コマンドもない。消すときは `claude/skills.txt` の行と `~/.claude/skills/<名前>` を手で消す。
     `gh skill` はまだ preview なので、使い方が変わることがある。
   - 自作の skill: [QwerTayu/personal-agent-skills](https://github.com/QwerTayu/personal-agent-skills)（public）に置く。
@@ -498,7 +498,7 @@ git push
     skill を足したら `./setup-agent-skills.sh` を実行し直す。
   - 非公開の自作 skill: `~/Documents/personal/personal-agent-skills-private` に置く。`setup-agent-skills.sh` は扱わないので、
     そのリポジトリの `CLAUDE.md` のとおり、`ln -s` で `~/.claude/skills/` へ手でリンクを張る。
-    `guard.py` の `check_copy_skill` は、この 2 つのリポジトリの skill へのリンクは聞かない。
+    `guard.py` の `check_copy_skill` は、この 2 つのリポジトリの skill へのリンクは聞かない。2 つのリポジトリに置くもの自体も見ないので、他人の skill をここに写さない。
 - 認証情報（SSH鍵、トークンなど）はコミットしない。
 - Raycast の 1Password 拡張は入れない（Raycast と 1Password CLI を連携しない）。
   CLI 連携は一度許可すると、しばらく Raycast のプロセスから `op` で vault を読めるため、

@@ -55,4 +55,5 @@
 - 他人の skill は `claude plugin install`・`gh skill install`（`add`）・`npx skills add` で直接入れない。`~/dotfiles/claude/skills.txt` に「`owner/repo path/to/skill コミット`」の 1 行を足し、`~/dotfiles/setup-agent-skills.sh` で入れる。スクリプトが一時フォルダに入れて `skillspector scan --no-llm`（NVIDIA/SkillSpector）で調べ、点数が 50 を超えたら入れない。中身を読んで入れてよいとユーザーが決めたら、`SKILL_SCAN_ALLOW="<名前>"` を付けて実行し直す。
 - hooks などがあって plugin でしか入れられないものは、先に clone して `skillspector scan <フォルダ> --no-llm` をかけ、結果と中身の要点をユーザーに見せてから入れる。
 - `gh skill update` で更新した skill は調べ直されないので、更新したら `skillspector scan ~/.claude/skills/<名前> --no-llm` をかける。
-- `guard.py` の `check_gh_skill`・`check_npx_skills`（止める）と `check_plugin`・`check_gh_skill_update`・`check_copy_skill`（聞く）が、この道を通らない入れ方を見る。`check_copy_skill` は、`git clone`・`cp`・`mv`・`rsync`・`ln` で `~/.claude/skills` に直接置く形を見る（自作の skill へのリンクは除く）。
+- `guard.py` の `check_gh_skill`・`check_npx_skills`（止める）と `check_plugin`・`check_gh_skill_update`・`check_copy_skill`（聞く）が、この道を通らない入れ方を見る。`check_copy_skill` は、`git clone`・`gh repo clone`・`cp`・`mv`・`rsync`・`ln` で `~/.claude/skills` に直接置く形を見る（自作の skill へのリンクは除く）。
+- 自作の skill のフォルダ（`~/Documents/personal/personal-agent-skills`・`personal-agent-skills-private` の `skills/`）に置くものは、guard は見ない。他人の skill をここに写したり clone したりしない。
