@@ -1017,8 +1017,75 @@ def reversible(p: str) -> bool:
     return bool(tracked.stdout.strip()) and tracked.returncode == 0 and status.returncode == 0 and not status.stdout.strip()
 
 
-def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
-    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものと、戻せるもの（reversible）は入れない。"""
+class SessionMade:
+    """このセッションで作ったファイルか（2026-12-11、ユーザーが「聞かなくていい」と決めた）。
+    作ったとみなすのは、git で管理していない、作られた時刻がセッションの始まりより後、かつ
+    このセッションで Write したパスか、ほかの Bash のコマンドに名前が出てきたもの。
+    フォルダは、中身が全部この条件の時刻より後のときだけ。会話の記録は、要るときに 1 回だけ読む。"""
+
+    def __init__(self, transcript: str | None, tool_use_id: str | None = None):
+        self.transcript, self.tool_use_id, self.loaded = transcript, tool_use_id, False
+        self.start, self.written, self.text = None, set(), ""
+
+    def load(self):
+        if self.loaded:
+            return
+        self.loaded = True
+        if not self.transcript or not os.path.exists(self.transcript):
+            return
+        import datetime
+        texts = []
+        with open(self.transcript, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if self.start is None and e.get("timestamp"):
+                    try:
+                        self.start = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        pass
+                c = (e.get("message") or {}).get("content") if e.get("type") == "assistant" else None
+                for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict) or b.get("type") != "tool_use" or b.get("id") == self.tool_use_id:
+                        continue
+                    inp = b.get("input") or {}
+                    if b.get("name") in ("Write", "NotebookEdit") and inp.get("file_path"):
+                        self.written.add(os.path.normpath(inp["file_path"]))
+                    elif b.get("name") == "Bash":
+                        texts.append(inp.get("command", ""))
+        self.text = "\n".join(texts)
+
+    def born_after(self, p: str) -> bool:
+        try:
+            return os.stat(p).st_birthtime >= self.start
+        except (OSError, AttributeError):
+            return False
+
+    def __call__(self, p: str) -> bool:
+        if not os.path.lexists(p) or os.path.islink(p):
+            return False
+        self.load()
+        if self.start is None:
+            return False
+        name = os.path.basename(p)
+        named = p in self.written or (len(name) >= 4 and name in self.text)  # 短い名前は偶然当たるので、名前では見ない
+        if os.path.isdir(p):
+            named = named or any(w.startswith(p + os.sep) for w in self.written)
+            items = [os.path.join(r, n) for r, ds, fs in os.walk(p) for n in ds + fs]
+            if len(items) > 5000 or not all(self.born_after(i) for i in items):
+                return False
+        if not named or not self.born_after(p):
+            return False
+        d = p if os.path.isdir(p) else os.path.dirname(p)
+        tracked = git_run(d, "ls-files", "--", p)
+        return not (tracked.returncode == 0 and tracked.stdout.strip())
+
+
+def rm_targets(cmd: str, cwd: str, made=None) -> list[tuple[str, str]]:
+    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のもの、戻せるもの（reversible）、
+    このセッションで作ったもの（made。SessionMade）は入れない。"""
     out = []
     for c in commands(cmd, cwd, "rm"):
         if c.xargs:
@@ -1029,13 +1096,13 @@ def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
                 out.append((a, "変数の中身が読めない"))
             elif in_temp(p) and not c.sure and not os.path.isabs(a) and not in_temp(os.path.join(cwd, a)):
                 out.append((p, f"cd が失敗・省略されると、{os.path.normpath(os.path.join(cwd, a))} を消す"))
-            elif not in_temp(p) and not (c.sure and "*" not in a and "?" not in a and reversible(p)):
+            elif not in_temp(p) and not (c.sure and "*" not in a and "?" not in a and (reversible(p) or (made and made(p)))):
                 out.append((p,"git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
     return out
 
 
-def check_rm(cmd: str, cwd: str) -> str | None:
-    targets = rm_targets(cmd, cwd)
+def check_rm(cmd: str, cwd: str, made=None) -> str | None:
+    targets = rm_targets(cmd, cwd, made)
     if not targets:
         return None
     return "消すもの：" + "、".join(f"{p}（{why}）" for p, why in targets)
@@ -1676,7 +1743,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
-        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd)),
+        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks = asks or [(k, r) for k, r in (("opaque", explain_opaque(cmd, cwd)),) if r]

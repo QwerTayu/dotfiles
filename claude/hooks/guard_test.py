@@ -313,6 +313,46 @@ class Rm(unittest.TestCase):
         finally:
             guard.in_temp = orig
 
+    def test_session_made(self):
+        # 2026-12-11：このセッションで作ったファイルは聞かない（probe-tmp.mjs・zz-repro.test.ts のような使い捨て）
+        import json, subprocess, time, datetime
+        r = tempfile.mkdtemp()
+        subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+        old = Path(r, "old-note.txt"); old.write_text("x")  # セッションより前からある
+        tracked = Path(r, "tracked.txt"); tracked.write_text("t")
+        subprocess.run(["git", "-C", r, "add", "tracked.txt"], check=True)
+        time.sleep(1.1)
+        start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        time.sleep(0.1)
+        probe, written, other = Path(r, "probe-tmp.mjs"), Path(r, "notes.md"), Path(r, "someone-else.txt")
+        for f in (probe, written, other):
+            f.write_text("p")
+        os.makedirs(os.path.join(r, "dist/zz-sim"))
+        Path(r, "dist/zz-sim/app.js").write_text("")
+        t = Path(tempfile.mkdtemp(), "t.jsonl")
+        use = lambda i, name, inp: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}
+        t.write_text("\n".join(json.dumps(e) for e in [
+            {"type": "user", "timestamp": start, "message": {"content": "x"}},
+            use("1", "Bash", {"command": f"cd {r} && cat > probe-tmp.mjs; npm run build -- --out dist/zz-sim; echo old-note.txt; echo tracked.txt"}),
+            use("2", "Write", {"file_path": str(written)}),
+            use("3", "Bash", {"command": f"rm {other}"}),  # 今打とうとしているコマンド自身は数えない
+        ]))
+        made = guard.SessionMade(str(t), "3")
+        self.assertTrue(made(str(probe)))
+        self.assertTrue(made(str(written)))
+        self.assertTrue(made(os.path.join(r, "dist/zz-sim")))
+        self.assertFalse(made(str(other)))  # 名前が出てくるのは今のコマンドだけ
+        self.assertFalse(made(str(old)))  # セッションより前からある
+        self.assertFalse(made(str(tracked)))  # git で管理している
+        self.assertFalse(guard.SessionMade(None)(str(probe)))
+        orig = guard.in_temp
+        guard.in_temp = lambda p: False
+        try:
+            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf probe-tmp.mjs dist/zz-sim", "/", made), [])
+            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm probe-tmp.mjs old-note.txt", "/", made)], [str(old)])
+        finally:
+            guard.in_temp = orig
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 
