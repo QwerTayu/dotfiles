@@ -984,11 +984,19 @@ OWN_SKILLS = os.path.expanduser("~/Documents/personal/personal-agent-skills/skil
 
 
 def check_copy_skill(cmd: str, cwd: str) -> str | None:
-    """git clone・cp・mv・rsync・ln で、~/.claude/skills の中へ直接置くもの（自作の skill へのリンクは除く）。"""
+    """git clone・gh repo clone・cp・mv・rsync・ln で、~/.claude/skills の中へ直接置くもの（自作の skill へのリンクは除く）。"""
     at = lambda c, base, a: os.path.normpath(os.path.join(base, os.path.expanduser(a)))
     inside = lambda p: p == SKILLS_DIR or p.startswith(SKILLS_DIR + os.sep)
-    for c in commands(cmd, cwd, "git", "cp", "mv", "rsync", "ln"):
-        if c.name == "git":
+    for c in commands(cmd, cwd, "git", "gh", "cp", "mv", "rsync", "ln"):
+        if c.name == "gh":
+            pick, args, _ = gh_parts(c)
+            if pick[:2] != ["repo", "clone"]:
+                continue
+            pos = positional(args[:args.index("--")] if "--" in args else args)  # -- の後ろは git clone のオプション
+            if not pos:
+                continue
+            base, dest, srcs = c.cwd, pos[1] if len(pos) > 1 else os.path.basename(pos[0].rstrip("/")).removesuffix(".git"), []
+        elif c.name == "git":
             base, sub, args, _ = git_parts(c)
             if sub != "clone":
                 continue

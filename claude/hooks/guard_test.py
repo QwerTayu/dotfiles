@@ -233,13 +233,14 @@ class SkillInstall(unittest.TestCase):
         # skills.txt を通らずに、~/.claude/skills へ直接置く形
         for c in ("git clone https://github.com/o/r ~/.claude/skills/r", "cd ~/.claude/skills && git clone https://github.com/o/r",
                   "git -C ~/.claude/skills clone https://github.com/o/r.git",
-                  "git clone --shallow-exclude v1 https://github.com/o/r ~/.claude/skills/r", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
+                  "git clone --shallow-exclude v1 https://github.com/o/r ~/.claude/skills/r",
+                  "gh repo clone o/r ~/.claude/skills/r", "cd ~/.claude/skills && gh repo clone o/r -- --depth 1", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
                   "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
                   "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo"):
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("setup-agent-skills.sh", r[1], c)
-        for c in ("git clone https://github.com/o/r /tmp/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
+        for c in ("git clone https://github.com/o/r /tmp/r", "gh repo clone o/r /tmp/r", "gh repo view o/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
                   "ln -sfn ~/Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/foo",
                   "ls ~/.claude/skills"):
             self.assertIsNone(self.judge(c), c)
