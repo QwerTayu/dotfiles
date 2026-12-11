@@ -104,6 +104,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
 | main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
 | `cat`・`head`・`grep`・`sed` などが、秘密の場所（`~/.config/cctag`・`~/.config/gws*`・`client_secret*.json`・`.env`・`~/.ssh` の鍵・`~/.aws`・`~/.config/gh` など）や、それを含むフォルダを読む | 読んだ中身は会話と記録に入る（2026-12-11） | 読む場所を出して聞く |
+| `git diff`・`git log`・`git show` に `--output` が付く | settings の allow で聞かずに通るが、`--output` はファイルを書く（2026-12-11） | ユーザーに聞く |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
 | `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にあり、戻せない。変数で読めない | settings の `Bash(rm *)` の代わり。戻せるもの（gitignore 済みの作り直せる生成物 `node_modules`・`.wrangler`・`dist` など、コミット済みで変更のないもの）は聞かない（2026-12-11、pstack の「元に戻せる作業は聞かない」）。このセッションで作ったもの（`SessionMade`）も聞かない。作ったとみなすのは、git で管理しておらず、作られた時刻がセッションの始まり（最後のコンパクションより後）より後で、作った証拠があるものだけ。証拠は、Write が新しく作ったと返したパスと、成功した Bash の書き込み先（`>`・`touch`・`mkdir`・`tee`・`cp`/`mv` の行き先・`git clone` の行き先）。名前が出てきただけのもの、Edit や `sed -i` で書き換えただけのもの、失敗・拒否した呼び出しは数えない | 消し先とその場所（git の中か外か）を出して聞く |
 | 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |

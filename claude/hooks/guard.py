@@ -1174,6 +1174,20 @@ SECRET_FILES = [re.compile(x) for x in (
 SECRET_DIRS = ["~/.config/cctag", "~/.config/gws", "~/.ssh", "~/.aws", "~/.config/gh"]
 
 
+def check_git_output(cmd: str, cwd: str) -> str | None:
+    """settings の allow にある git diff・log・show でも、--output を付けるとファイルを書く（PR #21 の確かめ役の 4）。
+    git は --output を略せないので、--output と --output= だけを見る。"""
+    sh = parse(cmd, cwd)
+    for c in sh.cmds if sh else []:
+        if c.name != "git":
+            continue
+        _, sub, args, _ = git_parts(c)
+        args = args[:args.index("--")] if "--" in args else args
+        if sub in ("diff", "log", "show", "whatchanged") and any(a == "--output" or a.startswith("--output=") for a in args):
+            return f"git {sub} の --output で、ファイルを書く（上書きする）"
+    return None
+
+
 def check_secret_read(cmd: str, cwd: str) -> str | None:
     import glob
     sh = parse(cmd, cwd)
@@ -2095,7 +2109,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
-        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks += [("scan", pp[1])] if pp else []

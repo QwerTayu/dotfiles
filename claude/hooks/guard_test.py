@@ -729,6 +729,23 @@ class SecretRead(unittest.TestCase):
         self.assertEqual(r[0], "ask")
 
 
+class GitOutput(unittest.TestCase):
+    """allow にある git diff・log・show も、--output ではファイルを書く（PR #21 の 4 回目の確かめ役の 4）。"""
+
+    def test_output_asks(self):
+        for cmd in ("git diff --output=/tmp/x", "git log -p --output /tmp/x", "git -C ~/dotfiles show --output=x HEAD",
+                    "cd ~/dotfiles && git diff HEAD~1 --output=../x"):
+            self.assertIsNotNone(guard.check_git_output(cmd, "/Users/me/proj"), cmd)
+        r = guard.judge({"tool_name": "Bash", "cwd": "/Users/me/proj", "tool_input": {"command": "git diff --output=x", "description": "x"}})
+        self.assertEqual(r[0], "ask")
+
+    def test_other_options_pass(self):
+        # git は --output を略せない（--outpu はエラー）。--output-indicator-new は別のオプション。-- の後ろはパス
+        for cmd in ("git diff", "git log --oneline", "git diff --output-indicator-new=+", "git diff -- --output",
+                    "git status --output=x", "echo --output=x"):
+            self.assertIsNone(guard.check_git_output(cmd, "/Users/me/proj"), cmd)
+
+
 class SettingsAllow(unittest.TestCase):
     """allow に足した「読むだけ」のコマンドが、書き込みやコマンドの実行に当たらないか（レビュー R11）。"""
 
