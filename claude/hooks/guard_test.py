@@ -642,6 +642,28 @@ class PersonalPush(unittest.TestCase):
         self.assertIn("リスト", self.judge("git push")[1])
 
 
+class SecretRead(unittest.TestCase):
+    """cat などで秘密の場所を読むと、中身が会話と記録に入る。読む前に聞く（レビュー R16）。"""
+
+    def check(self, cmd, cwd="/Users/me/proj"):
+        return getattr(guard, "check_secret_read", lambda c, w: None)(cmd, cwd)
+
+    def test_secret_paths_ask(self):
+        for cmd in ("cat ~/.config/cctag/config.env", "head -5 .env", "cat .env.local", "cat < ~/.aws/credentials",
+                    "cat ~/.ssh/id_ed25519", "grep -rn token ~/.config", "cd ~/.config/cctag && cat config.env",
+                    "sed -n 1p ~/Downloads/client_secret_123.json"):
+            self.assertIsNotNone(self.check(cmd), cmd)
+
+    def test_ordinary_reads_pass(self):
+        for cmd in ("cat readme.md", "cat .env.example", "cat ~/.ssh/id_ed25519.pub", "grep -n env setup.sh", "ls ~/.config/cctag",
+                    "echo token > .env"):
+            self.assertIsNone(self.check(cmd), cmd)
+
+    def test_judge_asks(self):
+        r = guard.judge({"tool_name": "Bash", "cwd": "/Users/me", "tool_input": {"command": "cat ~/.config/cctag/config.env", "description": "x"}})
+        self.assertEqual(r[0], "ask")
+
+
 class SettingsAllow(unittest.TestCase):
     """allow に足した「読むだけ」のコマンドが、書き込みやコマンドの実行に当たらないか（レビュー R11）。"""
 
@@ -1029,8 +1051,8 @@ class Reading(unittest.TestCase):
             self.assertRegex(self.ask(c) or "", "作る|マージする|コメントする", c)
 
     def test_not_commands(self):
-        for c in self.NOT:
-            self.assertIsNone(self.ask(c), c)
+        for c in self.NOT:  # / から丸ごと探すと秘密の場所を読むことになり聞くので（R16）、作業フォルダは / の外にする
+            self.assertIsNone(self.ask(c, cwd="/Users/me/proj"), c)
 
     def test_unreadable_asks(self):
         self.assertIn("読み取れない", self.ask("git push 'a"))

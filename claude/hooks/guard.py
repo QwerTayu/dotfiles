@@ -1142,6 +1142,35 @@ def check_rm(cmd: str, cwd: str, made=None) -> str | None:
     return "消すもの：" + "、".join(f"{p}（{why}）" for p, why in targets)
 
 
+# ---------- 秘密の場所を読むコマンド ----------
+# cat などで読むと、中身が会話（API に送られる）と会話の記録に入る。読む前に聞く（2026-12-11、PR #21 のレビュー R16）
+
+READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "sed", "awk", "bat", "xxd", "od", "hexdump",
+           "strings", "base64", "nl", "sort", "uniq", "cut", "jq", "yq", "diff", "cmp", "column", "tac", "rev", "fold", "vim", "vi", "nano"}
+SECRET_FILES = [re.compile(x) for x in (
+    r"/\.config/cctag/", r"/\.config/gws[^/]*/", r"(?:^|/)client_secret[^/]*\.json$",
+    r"(?:^|/)\.env(?:\.(?!example$|sample$|template$|dist$)[^/]+)?$", r"/\.ssh/id_[^/]+(?<!\.pub)$", r"/\.aws/credentials$",
+    r"/\.netrc$", r"(?:^|/)credentials\.json$", r"\.(?:pem|p12|key)$", r"/\.config/gh/hosts\.yml$")]
+SECRET_DIRS = ["~/.config/cctag", "~/.config/gws", "~/.ssh", "~/.aws", "~/.config/gh"]
+
+
+def check_secret_read(cmd: str, cwd: str) -> str | None:
+    sh = parse(cmd, cwd)
+    if not sh:
+        return None
+    paths = set(sh.reads)
+    for c in sh.cmds:
+        if c.name in READERS:
+            paths |= {os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a))) for a in c.words[1:]
+                      if not a.startswith("-") and "$" not in a}
+    dirs = [os.path.expanduser(d) for d in SECRET_DIRS]
+    hits = sorted(p for p in paths if any(rx.search(p) for rx in SECRET_FILES)
+                  or (os.path.isdir(p) and any(d == p or d.startswith(p.rstrip("/") + "/") for d in dirs)))
+    if not hits:
+        return None
+    return f"秘密の値が入っているかもしれない場所を読む：{'、'.join(hits)}。中身が会話と記録に入る"
+
+
 # ---------- 確認の画面に出す説明 ----------
 
 LABELS = {"rm": "消す", "mkdir": "フォルダを作る", "cd": "移動", "cp": "写す", "mv": "動かす・名前を変える",
@@ -2028,7 +2057,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
-        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks += [("scan", pp[1])] if pp else []
