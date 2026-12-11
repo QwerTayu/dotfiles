@@ -227,6 +227,20 @@ class SkillInstall(unittest.TestCase):
         for c in ("gh skill update --all --dry-run", "gh skill update --dry-run=true", "gh skill update foo --dir /tmp/s"):
             self.assertIsNone(self.judge(c), c)
 
+    def test_copy_into_skills(self):
+        # skills.txt を通らずに、~/.claude/skills へ直接置く形
+        for c in ("git clone https://github.com/o/r ~/.claude/skills/r", "cd ~/.claude/skills && git clone https://github.com/o/r",
+                  "git -C ~/.claude/skills clone https://github.com/o/r.git", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
+                  "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
+                  "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "ask", c)
+            self.assertIn("setup-agent-skills.sh", r[1], c)
+        for c in ("git clone https://github.com/o/r /tmp/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
+                  "ln -sfn ~/Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/foo",
+                  "ls ~/.claude/skills"):
+            self.assertIsNone(self.judge(c), c)
+
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい
         for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",

@@ -963,6 +963,41 @@ def check_gh_skill_update(cmd: str, cwd: str) -> str | None:
     return None
 
 
+SKILLS_DIR = os.path.expanduser("~/.claude/skills")
+OWN_SKILLS = os.path.expanduser("~/Documents/personal/personal-agent-skills/skills")  # 自作の skill（setup-agent-skills.sh がリンクする）
+
+
+def check_copy_skill(cmd: str, cwd: str) -> str | None:
+    """git clone・cp・mv・rsync・ln で、~/.claude/skills の中へ直接置くもの（自作の skill へのリンクは除く）。"""
+    at = lambda c, base, a: os.path.normpath(os.path.join(base, os.path.expanduser(a)))
+    inside = lambda p: p == SKILLS_DIR or p.startswith(SKILLS_DIR + os.sep)
+    for c in commands(cmd, cwd, "git", "cp", "mv", "rsync", "ln"):
+        if c.name == "git":
+            base, sub, args, _ = git_parts(c)
+            if sub != "clone":
+                continue
+            pos = positional(args, "obcju", ("--branch", "--origin", "--depth", "--reference", "--config", "--template",
+                                             "--separate-git-dir", "--jobs", "--filter", "--upload-pack", "--shallow-since"))
+            if not pos:
+                continue
+            dest = pos[1] if len(pos) > 1 else os.path.basename(pos[0].rstrip("/")).removesuffix(".git")
+            srcs = []
+        else:
+            base, args = c.cwd, c.words[1:]
+            pos = positional(args, "tSe" if c.name != "ln" else "t", ("--target-directory", "--suffix", "--rsh"))
+            dest = flag(args, "-t", "--target-directory") or (pos[-1] if len(pos) > 1 else None)
+            srcs = [a for a in pos if a != dest]
+            if not dest:
+                continue
+        if "$" in dest or not inside(at(c, base, dest)):
+            continue
+        if c.name == "ln" and srcs and all(at(c, base, s).startswith(OWN_SKILLS + os.sep) for s in srcs):
+            continue  # 自作の skill へのリンク
+        return (f"~/.claude/skills に直接置かない（{c.name}）。他人の skill なら、{SKILL_ROUTE}。"
+                f"自作の skill なら、{OWN_SKILLS} に置いて ./setup-agent-skills.sh でリンクする。")
+    return None
+
+
 def check_npx_skills(cmd: str, cwd: str) -> str | None:
     """npx skills add（vercel の skills CLI。README によく書かれている）。bunx・pnpm dlx も同じ。"""
     for c in commands(cmd, cwd, "npx", "bunx", "pnpx", "pnpm"):
@@ -2133,7 +2168,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
-        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("skill", check_gh_skill_update(cmd, cwd)),
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("skill", check_gh_skill_update(cmd, cwd) or check_copy_skill(cmd, cwd)),
                                     ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
