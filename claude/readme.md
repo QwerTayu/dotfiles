@@ -103,8 +103,9 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | `herdr-core hold` を打つ、core が動いていないのに `hc` を打つ | CLAUDE.md（Herdr アプリ） | 止める |
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
 | main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
+| `cat`・`head`・`grep`・`sed` などが、秘密の場所（`~/.config/cctag`・`~/.config/gws*`・`client_secret*.json`・`.env`・`~/.ssh` の鍵・`~/.aws`・`~/.config/gh` など）や、それを含むフォルダを読む | 読んだ中身は会話と記録に入る（2026-12-11） | 読む場所を出して聞く |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
-| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にあり、戻せない。変数で読めない | settings の `Bash(rm *)` の代わり。戻せるもの（gitignore 済みの作り直せる生成物 `node_modules`・`.wrangler`・`dist` など、コミット済みで変更のないもの）は聞かない（2026-12-11、pstack の「元に戻せる作業は聞かない」）。このセッションで作ったもの（git の外か未追跡で、セッションの始まりより後に作られ、このセッションで Write したか、ほかの Bash のコマンドに名前が出たもの。`SessionMade`）も聞かない | 消し先とその場所（git の中か外か）を出して聞く |
+| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にあり、戻せない。変数で読めない | settings の `Bash(rm *)` の代わり。戻せるもの（gitignore 済みの作り直せる生成物 `node_modules`・`.wrangler`・`dist` など、コミット済みで変更のないもの）は聞かない（2026-12-11、pstack の「元に戻せる作業は聞かない」）。このセッションで作ったもの（`SessionMade`）も聞かない。作ったとみなすのは、git で管理しておらず、作られた時刻がセッションの始まり（最後のコンパクションより後）より後で、作った証拠があるものだけ。証拠は、Write が新しく作ったと返したパスと、成功した Bash の書き込み先（`>`・`touch`・`mkdir`・`tee`・`cp`/`mv` の行き先・`git clone` の行き先）。名前が出てきただけのもの、Edit や `sed -i` で書き換えただけのもの、失敗・拒否した呼び出しは数えない | 消し先とその場所（git の中か外か）を出して聞く |
 | 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
@@ -117,6 +118,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 
 - 最後の返事に完了の言葉（「直りました」「動きました」「反映されました」など）があり、このターンの最後の Edit・Write のあとに、ほかのツールの呼び出し（Bash・Read・MCP など）が 1 つもなければ、1 回だけ差し戻す。返事に「確かめていない」「推測」などのラベルがあれば差し戻さない。
 - 返事に「確かめていません」「試していません」などがあり、理由（確かめると戻せない操作になる・本番・ユーザーの端末や権限が要る など）が書いていなければ、1 回差し戻す。確かめられるものは確かめてから報告させるため（2026-12-11 にユーザーが追加）。過去 5045 ターンでは 577 ターン（11%）が当たった。
+- 書き換えのあとの `git add`・`git commit`・`git push`、`worklog.py`、TodoWrite・Task 系は、「確かめた」に数えない（直ったかを見る操作ではないため）。
 - 2 回目（`stop_hook_active`）は差し戻さない。差し戻したことは asklog に `source: verify` で記録する。
 - 2026-12-11 に過去 300 セッション・5038 ターンに当てたところ、当たったのは 11 ターンだった。見分けは大まかなので、拾えるのはこの形のミスだけ。
 - テストは `python3 -I -B claude/hooks/verify_test.py`。
@@ -129,7 +131,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
   フック自体が動かないときは、理由で変わる。guard.py のファイルがないときは、python3 が終了コード 2 で終わるので、Bash・Write・Edit・送信が全部止まる。python3 がない、guard.py に構文エラーがある、時間切れのときは、Bash と送信だけが止まる（`"onFailure": "block"`）。Write・Edit には付けず、Claude が guard.py を直せるようにしてある。2026-12-04 に、構文エラーの guard.py で Bash が止まり Write が通ることを確かめた。
   - `git push`：どのリポジトリのどのブランチを、どこへ送るか（`HEAD`・`src:dst`・`+`・`:dst` の refspec も読む）。送るコミットの数と一覧（8 件まで）、Co-Authored-By 付きの数、強制 push かどうか。削除、タグ、`--all`・`--mirror`、upstream がないときは、それぞれそう書く。リポジトリが読めないときは件数を出さない。
     task-management-data（`~/Documents/task-management-data` から `QwerTayu/task-management-data` へ）のふつうの push は、聞かずに許可する（`permissionDecision: "allow"`。auto モードの判断でも止めない）。許すのは決めた書き方だけで、push は main へ・オプションは `-q`・`-u` など、一緒に打ってよいのは、このリポジトリの中の `pull`・`add`・`commit`・`status`・`log` と、ファイルを読み書きしない `cd`・`echo`・`tail` など。強制・削除・タグの push、ほかのリポジトリへの操作、前置きの環境変数や `git -c`、リダイレクトでの書き込み、それ以外のコマンドが入っているときは、これまでどおり聞くか、ふつうの判断に任せる（PR #17 のレビューで、名前だけで許していた穴を見つけた）。ほかのセッションも工数や作業ログを頻繁に書くため（2026-12-07）。
-    個人のリポジトリ（`github.com/QwerTayu/...`）へのふつうの push（どのブランチでも。force・タグ・削除・`--all` などは除く）は、送るコミットを調べ、何も見つからなければ聞かずに許可する（`judge_personal_push`。2026-12-11）。調べるのは、作者の名前とメールアドレス・メッセージ・ファイル名・足した行（消した行と前後の行は見ない）。秘密の値（`SECRETS`）はいつも、漏らしたくない言葉（`~/dotfiles-private/claude/push-scan.txt`。言葉のリスト自体が個人情報なので非公開の側に置く）と画像などのバイナリは、公開のリポジトリ（`gh api` で非公開と分からないものを含む）のときだけ見る。見つかったら、何に当たったかだけを書いて聞く（当たった文字そのものは出さない）。同じコマンドでコミットを作る形は、作る前の今は中身を調べられないので聞く。Organization のリポジトリへの push は、どのブランチでも聞く。
+    個人のリポジトリ（`github.com/QwerTayu/...`）へのふつうの push（どのブランチでも。force・タグ・削除・`--all` などは除く）は、送るコミットを調べ、何も見つからなければ聞かずに許可する（`judge_personal_push`。2026-12-11）。調べるのは、作者の名前とメールアドレス・メッセージ・ファイル名・足した行（消した行と前後の行は見ない）。秘密の値（`SECRETS`）はいつも、漏らしたくない言葉（`~/dotfiles-private/claude/push-scan.txt`。言葉のリスト自体が個人情報なので非公開の側に置く）と画像などのバイナリは、公開のリポジトリ（`gh api` で非公開と分からないものを含む）のときだけ見る。見つかったら、何に当たったかだけを書いて聞く（当たった文字そのものは出さない）。同じコマンドでコミットを作る形は、作る前の今は中身を調べられないので聞く。Organization のリポジトリへの push は、どのブランチでも聞く。許す形でも、次のときは聞く。送るブランチの `.github/workflows` に、push で動き、デプロイの言葉（`deploy`・`pages`・`publish`・`wrangler`・`vercel` など）があり、ブランチの指定が送り先に当たるワークフローがあるとき（テストだけの CI と、タグでだけ動くものは聞かない）。`~/dotfiles-private/claude/push-ask.txt` に書いたリポジトリ（GitHub の外でデプロイするもの）。fork のブランチから親に開いている PR があるか、分からないとき（push で相手に通知が飛ぶ）。持ち主が QwerTayu でない（Organization に移した）とき。
     送り先が全部、一時の場所（rm と同じ）の中のリポジトリなら聞かない。打つ場所ではなく送り先で見る（`/tmp` に clone したリポジトリからでも、GitHub に送るなら聞く）。`cd` が失敗すると別のリポジトリから送る形や、同じコマンドの中で送り先の設定を変える形は聞く。
   - `gh pr`・`gh issue` の create・merge・comment・review・close：題、送り先、マージの仕方（`--delete-branch`・`--admin`・`--auto` も）、承認か修正の依頼か、本文の頭。本文を heredoc で渡したときは読み取らず、そう書く。
   - `gh api` での、PR と issue への書き込み（`pulls`・`issues` の下への GET 以外）と、graphql の mutation：どの PR に何をするか（返信・レビュー・編集・マージなど）、本文の頭。`--input` のファイルがあれば、中を読んで、承認か・行へのコメントの数も出す。リポジトリの設定など、ほかの書き込みは聞かない。
