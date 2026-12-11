@@ -81,7 +81,8 @@ def judge(turn: list[dict], last_message: str | None = None) -> str | None:
     if not changed or any(is_check(b) for b in tools[changed[-1] + 1:]):
         return None
     return (f"返事に「{m.group(0)}」とあるが、最後にファイルを書き換えたあと、確かめる操作（コマンド・読み直し・画面）をしていない。"
-            "実物で確かめてから言うか、「確かめていない（推測）」と書いて確かめ方を添えてから終える"
+            "実物で確かめてから言う。確かめられない理由（確かめると戻せない操作になる・ユーザーの端末や権限が要る）があるときだけ、"
+            "理由を書いてユーザーに聞く"
             "（mistakes.md「確かめていないことを、確かめたように言わない」）。")
 
 

@@ -58,6 +58,12 @@ class Judge(unittest.TestCase):
         for step in (bash("python3 -m pytest -q && git commit -qm fix"), tool("Read"), bash("npm test")):
             self.assertIsNone(verify.judge(turn(tool("Edit"), result(), step, result(), say("直りました。"))), step)
 
+    def test_first_reason_does_not_recommend_unverified(self):
+        # レビュー R13：1 つ目の形の文が、2 つ目の形で差し戻される書き方（「確かめていない（推測）」）を勧めていた
+        r = verify.judge(turn(tool("Edit"), result(), say("直りました。")))
+        self.assertNotIn("確かめていない（推測）", r)
+        self.assertIn("確かめてから言う", r)
+
     def test_labeled(self):
         self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（推測）。"))))
 
