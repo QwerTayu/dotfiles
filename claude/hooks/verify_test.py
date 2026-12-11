@@ -64,6 +64,14 @@ class Judge(unittest.TestCase):
         self.assertNotIn("確かめていない（推測）", r)
         self.assertIn("確かめてから言う", r)
 
+    def test_commit_message_with_separators(self):
+        # 4 回目の確かめ役の指摘：複数行のメッセージや、メッセージの中の ; | を、コマンドの区切りと取り違えていた
+        def bash(cmd):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": cmd}}]}}
+        for cmd in ("git add a.py && git commit -m \"$(cat <<'EOF'\nfix: a\n\nCo-Authored-By: x\nEOF\n)\"",
+                    "git commit -am 'fix: a; b'", "git commit -m 'guard | verify を直す'"):
+            self.assertIsNotNone(verify.judge(turn(tool("Edit"), result(), bash(cmd), result(), say("直りました。"))), cmd)
+
     def test_labeled(self):
         self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（推測）。"))))
 

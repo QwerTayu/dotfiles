@@ -33,7 +33,10 @@ def is_check(b: dict) -> bool:
     if name in CHANGE_TOOLS or name in BOOKKEEPING_TOOLS:
         return False
     if name == "Bash":
-        cmd = re.sub(r"\d?>&\d|2>/dev/null", "", (b.get("input") or {}).get("command", ""))
+        cmd = (b.get("input") or {}).get("command", "")
+        cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[\s\S]*?\n\s*\2(?=\s|$|\))", "", cmd)  # heredoc の本文（4 回目の確かめ役の指摘）
+        cmd = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", cmd)  # 引用符の中の ; | 改行は、区切りではない
+        cmd = re.sub(r"\d?>&\d|2>/dev/null", "", cmd)
         segs = [seg for seg in re.split(r"&&|\|\||[;|\n]", cmd) if seg.strip()]
         return not segs or not all(BOOKKEEPING_BASH.fullmatch(seg) for seg in segs)
     return True
