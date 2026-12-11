@@ -960,7 +960,7 @@ def check_npx_skills(cmd: str, cwd: str) -> str | None:
 
 
 def check_plugin(cmd: str, cwd: str) -> str | None:
-    """claude plugin install・claude plugin marketplace add。"""
+    """claude plugin install・update・enable・claude plugin marketplace add。"""
     for c in commands(cmd, cwd, "claude"):
         # 前にグローバルのフラグ（--settings x.json など、値を取るものも）があるので、plugin の語から後ろを見る
         i = next((k for k, x in enumerate(c.words[1:], 1) if x in ("plugin", "plugins")), None)
@@ -968,8 +968,9 @@ def check_plugin(cmd: str, cwd: str) -> str | None:
             continue
         w = [x for x in c.words[i:] if not x.startswith("-")]
         sub = w[:3] if w[1:3] == ["marketplace", "add"] else w[:2]
-        if w[1:2] in (["install"], ["i"]) or w[1:3] == ["marketplace", "add"]:
-            return (f"他人の plugin を入れる（{' '.join(sub)}）。skill だけなら plugin でなく、{SKILL_ROUTE}。"
+        # update・enable も、調べていない中身が動き出す
+        if w[1:2] in (["install"], ["i"], ["update"], ["enable"]) or w[1:3] == ["marketplace", "add"]:
+            return (f"他人の plugin を入れる・更新する・有効にする（{' '.join(sub)}）。skill だけなら plugin でなく、{SKILL_ROUTE}。"
                     "hooks などがあって plugin でしか入れられないなら、先に clone して skillspector scan --no-llm をかけ、結果をユーザーに見せる。")
     return None
 
