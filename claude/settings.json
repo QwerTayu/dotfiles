@@ -167,7 +167,8 @@
   },
   "enabledPlugins": {
     "obsidian@obsidian-skills": true,
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "lemo-opuscar@lemolab": true
   },
   "extraKnownMarketplaces": {
     "obsidian-skills": {
@@ -180,6 +181,12 @@
       "source": {
         "source": "github",
         "repo": "cursor/plugins"
+      }
+    },
+    "lemolab": {
+      "source": {
+        "source": "github",
+        "repo": "lemomo-ai/lemo-opuscar"
       }
     }
   },
