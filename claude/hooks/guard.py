@@ -934,10 +934,10 @@ SKILL_ROUTE = ("claude/skills.txt に「owner/repo path/to/skill コミット」
 
 
 def check_gh_skill(cmd: str, cwd: str) -> str | None:
-    """gh skill install で、一時の場所（--dir）以外へ入れるもの。"""
+    """gh skill install（別名 add）で、一時の場所（--dir）以外へ入れるもの。"""
     for c in commands(cmd, cwd, "gh"):
         pick, args, _ = gh_parts(c)
-        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["install"]:
+        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] not in (["install"], ["add"]):  # add は install の別名
             continue
         d = flag(args, "--dir")
         if d and in_temp(os.path.normpath(os.path.join(c.cwd, d))):

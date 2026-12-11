@@ -195,7 +195,10 @@ class SkillInstall(unittest.TestCase):
 
     def test_gh_skill(self):
         for c in ("gh skill install lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar --agent claude-code --scope user",
-                  "gh skills install o/r s --dir ~/.claude/skills", "gh -R o/r skill install s"):
+                  "gh skills install o/r s --dir ~/.claude/skills", "gh -R o/r skill install s",
+                  # add は install の別名（gh 2.106 の help の ALIASES）
+                  "gh skill add lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar --agent claude-code --scope user",
+                  "gh skills add o/r s --agent claude-code --scope user"):
             r = self.judge(c)
             self.assertEqual(r[0], "deny", c)
             self.assertIn("setup-agent-skills.sh", r[1], c)
@@ -203,6 +206,7 @@ class SkillInstall(unittest.TestCase):
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい
         for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",
+                  "gh skill add o/r s --dir /tmp/s",
                   "gh skill preview o/r s", "gh skill list", "gh skill search terraform"):
             self.assertIsNone(self.judge(c), c)
 
