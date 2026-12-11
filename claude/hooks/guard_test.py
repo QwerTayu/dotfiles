@@ -601,6 +601,18 @@ class PersonalPush(unittest.TestCase):
         self.assertIn("リスト", self.judge("git push")[1])
 
 
+class SettingsAllow(unittest.TestCase):
+    """allow に足した「読むだけ」のコマンドが、書き込みやコマンドの実行に当たらないか（レビュー R11）。"""
+
+    def test_read_only_entries(self):
+        import json, re
+        allow = json.loads((Path(__file__).resolve().parent.parent / "settings.json").read_text())["permissions"]["allow"]
+        self.assertNotIn("Bash(sed -n *)", allow)  # sed -n 'w <パス>' で書ける
+        self.assertNotIn("Bash(rg *)", allow)  # rg --pre で好きなコマンドを動かせる
+        for e in allow:  # git diff* は git difftool にも当たる。空白を入れて、サブコマンドの名前で区切る
+            self.assertIsNone(re.fullmatch(r"Bash\(git (?:status|log|diff|show|worktree list)\*\)", e), e)
+
+
 class RuleTable(unittest.TestCase):
     """mistakes.md の「強制」の行に書いた関数が、本当にあるか（pstack の /correct の rule table。2026-12-11）。"""
     MISTAKES = Path.home() / ".claude/rules/mistakes.md"
