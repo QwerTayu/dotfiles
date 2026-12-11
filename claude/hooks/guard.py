@@ -1455,6 +1455,8 @@ def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
     for spec in specs:
         if spec.startswith("+") or "$" in spec:
             return None
+        if ":" in spec and spec.partition(":")[2] in ("HEAD", "refs/heads/HEAD"):
+            return None  # 送り先の HEAD は、HEAD という名前のブランチを作る（今のブランチに読み替えるのは送り元だけ）
         src, dst = (re.sub("^refs/heads/", "", p) for p in spec.partition(":")[::2])
         if src.startswith("refs/") or dst.startswith("refs/"):
             return None  # refs/tags/ などへ送る形（タグを作る）や、書き方の決まらない形は、今までどおり聞く

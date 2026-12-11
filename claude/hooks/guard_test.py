@@ -567,6 +567,15 @@ class PersonalPush(unittest.TestCase):
         self.git("commit", "-qm", "octopus")
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_push_to_branch_named_head_asks(self):
+        # 2 回目の確かめ役の指摘：main:refs/heads/HEAD は、リモートに HEAD という名前のブランチを作る
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin main:refs/heads/HEAD", "git push origin main:HEAD", "git push origin HEAD:HEAD",
+                    "git push origin refs/heads/main:HEAD"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+        for cmd in ("git push origin HEAD", "git push origin HEAD:main"):  # 送り元の HEAD は、今のブランチのこと
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
