@@ -492,6 +492,16 @@ class PersonalPush(unittest.TestCase):
         self.commit("b.txt", "hello\n", "add b\n\ndiff --git a/x b/x\nmoved from /Users/me/tmp")
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_push_config_asks(self):
+        # レビュー R9：push.default=matching や remote.origin.push があると、今のブランチのほかも送られる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("config", "push.default", "matching")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.git("config", "--unset", "push.default")
+        self.git("config", "remote.origin.push", "refs/heads/*:refs/heads/*")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.assertNotEqual(self.judge("git push origin")[0], "allow")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
