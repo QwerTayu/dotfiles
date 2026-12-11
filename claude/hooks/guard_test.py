@@ -659,6 +659,18 @@ class PersonalPush(unittest.TestCase):
         self.commit(".github/workflows/publish.yml", "name: publish\non:\n  push:\n    tags: [ 'v*' ]\njobs:\n  p:\n    steps:\n      - run: npm publish\n", "pub")
         self.assertEqual(self.judge("git push")[0], "allow")
 
+    def test_publish_words(self):
+        # 4 回目の確かめ役の 6：テストの結果を出すだけの action（publish-unit-test-result-action）はデプロイではない。
+        # npm publish などの公開のコマンドと、PyPI に出す action はデプロイとみなす
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/test.yml", "name: test\non: [push]\njobs:\n  t:\n    steps:\n      - run: npm test\n"
+                    "      - uses: EnricoMi/publish-unit-test-result-action@v2\n", "ci")
+        self.assertEqual(self.judge("git push")[0], "allow")
+        for step in ("run: npm publish", "run: pnpm publish --no-git-checks", "run: cargo publish", "run: uv publish",
+                     "uses: pypa/gh-action-pypi-publish@release/v1"):
+            self.commit(".github/workflows/rel.yml", f"name: rel\non:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - {step}\n", step)
+            self.assertEqual(self.judge("git push")[0], "ask", step)
+
     def test_push_ask_list(self):
         # GitHub の外でデプロイするリポジトリは、いつも聞く一覧に書く
         saved = getattr(guard, "push_ask_list", None)

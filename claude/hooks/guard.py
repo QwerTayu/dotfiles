@@ -1547,7 +1547,9 @@ def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: b
 
 
 PUSH_ASK_LIST = os.path.expanduser("~/dotfiles-private/claude/push-ask.txt")  # GitHub の外でデプロイするリポジトリなど
-DEPLOY_WORDS = re.compile(r"(?i)\b(?:deploy\w*|gh-pages|pages|publish\w*|wrangler|vercel|netlify|firebase|surge)\b")
+# publish は、公開のコマンドと PyPI に出す action だけ（publish-unit-test-result-action などを拾わない。PR #21 の確かめ役の 6）
+DEPLOY_WORDS = re.compile(r"(?i)\b(?:deploy\w*|gh-pages|pages|wrangler|vercel|netlify|firebase|surge|pypi-publish|twine upload"
+                          r"|(?:npm|pnpm|yarn(?: npm)?|bun|cargo|poetry|uv|flit|hatch|gem|dotnet nuget) (?:publish|push))\b")
 
 
 def push_ask_list(path: str = PUSH_ASK_LIST) -> set[str]:
