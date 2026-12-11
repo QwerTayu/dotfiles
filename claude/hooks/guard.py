@@ -1741,7 +1741,13 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
             if "$" in spec:
                 parts.append(f"{repo} を {remote} へ push する（どのブランチか読み取れない：{spec}）{plus}{note}")
                 continue
-            src, _, dst = spec.partition(":")
+            src, colon, dst = spec.partition(":")
+            if colon and dst in ("HEAD", "refs/heads/HEAD") and src:
+                # 送り先の HEAD は今のブランチに読み替えられず、HEAD という名前のブランチを作る（PR #21 の review-fix の追加 2）
+                src = current if src == "HEAD" else re.sub("^refs/heads/", "", src)
+                parts.append(f"{repo} の {src} を、{remote} の HEAD という名前のブランチへ push する（今のブランチではない。"
+                             f"新しく作ると、ほかの git から HEAD と見分けにくくなる）{plus}{note}")
+                continue
             dst = re.sub("^refs/heads/", "", dst or src)
             src = current if src == "HEAD" else src
             dst = current if dst == "HEAD" else dst

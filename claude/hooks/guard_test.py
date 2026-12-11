@@ -816,6 +816,14 @@ class Explain(unittest.TestCase):
         s = self.push("git push origin HEAD")
         self.assertIn("origin/feat へ）。コミット 1 件", s)
 
+    def test_push_to_branch_named_head(self):
+        # PR #21 の review-fix の追加 2：送り先の HEAD は、HEAD という名前のブランチを作る。今のブランチ（main）と書かない
+        for cmd in ("git push origin main:HEAD", "git push origin main:refs/heads/HEAD", "git push origin HEAD:HEAD"):
+            s = self.push(cmd)
+            self.assertIn("HEAD という名前のブランチ", s, cmd)
+            self.assertNotIn("origin/main へ", s, cmd)
+        self.assertIn("origin/main へ", self.push("git push origin HEAD:main"))  # 送り元の HEAD は今のブランチ
+
     def test_push_delete_and_force_refspec(self):
         # R2：:feat は削除、+feat は強制
         self.assertIn("ブランチ feat を消す", self.push("git push origin :feat"))
