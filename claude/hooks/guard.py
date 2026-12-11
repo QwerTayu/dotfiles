@@ -1024,7 +1024,18 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
             srcs = [a for a in pos if a != dest]
             if not dest:
                 continue
-        if "$" in dest or not inside(at(c, base, dest)):
+        if "$" in dest:
+            continue
+        # 置き先がフォルダなら、元はその中に元の名前で入る（cp -r /tmp/r/skills ~/.claude）。
+        # rsync で元が / で終わるなら、元の中身が置き先に入る（rsync -a /tmp/r/.claude/ ~/.claude/）
+        d = at(c, base, dest)
+        targets = [d]
+        for x in srcs:
+            if c.name == "rsync" and x.endswith("/"):
+                targets += [SKILLS_DIR] if SKILLS_DIR.startswith(d + os.sep) else []
+            elif "$" not in x:
+                targets.append(os.path.join(d, os.path.basename(x.rstrip("/"))))
+        if not any(inside(p) for p in targets):
             continue
         if in_own_skill(at(c, base, dest)):
             continue  # 自作の skill へのリンクの先（実体は自作のリポジトリ）に書く

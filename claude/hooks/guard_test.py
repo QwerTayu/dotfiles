@@ -238,6 +238,8 @@ class SkillInstall(unittest.TestCase):
                   "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
                   "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo",
                   "cd ~/.claude/skills && ln -s /tmp/evil",
+                  # 置き先が ~/.claude で、元の名前が skills（README によくある形）
+                  "cp -r .claude/skills ~/.claude/", "cp -r /tmp/r/skills ~/.claude", "rsync -a /tmp/r/.claude/ ~/.claude/",
                   # ln -s の相対パスは、リンクを置くフォルダから解決する（ここでは ~/.claude/skills/foo を指す壊れたリンク）
                   "cd ~/Documents/personal/personal-agent-skills/skills && ln -sfn foo ~/.claude/skills/foo"):  # 置き先を書かなければ、今のフォルダに置く
             r = self.judge(c)
@@ -249,6 +251,7 @@ class SkillInstall(unittest.TestCase):
                   # 非公開の自作 skill（そのリポジトリの CLAUDE.md の手順で、手でリンクする）
                   "ln -sfn ~/Documents/personal/personal-agent-skills-private/skills/dream ~/.claude/skills/dream",
                   'cd ~/Documents/personal/personal-agent-skills-private && ln -s "$PWD/skills/dream" ~/.claude/skills/dream',
+                  "cp /tmp/settings.json ~/.claude/", "rsync -a /tmp/r/hooks ~/.claude/",
                   "ls ~/.claude/skills"):
             self.assertIsNone(self.judge(c), c)
 
