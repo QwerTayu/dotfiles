@@ -925,6 +925,39 @@ def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
     return None
 
 
+# ---------- 他人の skill・plugin を入れる ----------
+# 他人の skill は claude/skills.txt に書き、setup-agent-skills.sh が SkillSpector で調べてから入れる（readme）。
+# その道を通らない入れ方を見る。lemo-opuscar を README のとおり plugin で入れてしまった（2026-12-11）
+
+SKILL_ROUTE = ("claude/skills.txt に「owner/repo path/to/skill コミット」の 1 行を足し、./setup-agent-skills.sh で入れる"
+               "（入れる前に skillspector scan --no-llm で調べる）")
+
+
+def check_gh_skill(cmd: str, cwd: str) -> str | None:
+    """gh skill install で、一時の場所（--dir）以外へ入れるもの。"""
+    for c in commands(cmd, cwd, "gh"):
+        pick, args, _ = gh_parts(c)
+        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["install"]:
+            continue
+        d = flag(args, "--dir")
+        if d and in_temp(os.path.normpath(os.path.join(c.cwd, d))):
+            continue  # 中身を見る・調べるために、一時の場所へ入れる
+        return f"gh skill install で直接入れない。{SKILL_ROUTE}。"
+    return None
+
+
+def check_plugin(cmd: str, cwd: str) -> str | None:
+    """claude plugin install・claude plugin marketplace add。"""
+    for c in commands(cmd, cwd, "claude"):
+        w = [x for x in c.words[1:] if not x.startswith("-")]
+        if w[:1] not in (["plugin"], ["plugins"]):
+            continue
+        if w[1:2] in (["install"], ["i"]) or w[1:3] == ["marketplace", "add"]:
+            return (f"他人の plugin を入れる（{' '.join(c.words[1:4])}）。skill だけなら plugin でなく、{SKILL_ROUTE}。"
+                    "hooks などがあって plugin でしか入れられないなら、先に clone して skillspector scan --no-llm をかけ、結果をユーザーに見せる。")
+    return None
+
+
 # ---------- rm の消し先 ----------
 # settings の Bash(rm *) の代わり：消し先が一時の場所なら聞かず、それ以外なら消し先を並べて聞く（2026-12-04）
 
@@ -1591,10 +1624,11 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         r = check_secrets(cmd)
         if r:
             return "deny", r, "secret"
-        for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd))):
+        for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd)),
+                        ("skill", check_gh_skill(cmd, cwd))):
             if r:
                 return "deny", r, kind
-        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("rm", check_rm(cmd, cwd)),
+        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd)),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks = asks or [(k, r) for k, r in (("opaque", explain_opaque(cmd, cwd)),) if r]
