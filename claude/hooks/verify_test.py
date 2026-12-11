@@ -48,6 +48,16 @@ class Judge(unittest.TestCase):
         # 確かめたのが書き換えの前だけなら、差し戻す
         self.assertIsNotNone(verify.judge(turn(tool("Bash"), result(), tool("Write"), result(), say("反映されました。"))))
 
+    def test_bookkeeping_is_not_a_check(self):
+        # レビュー R12：直したあとに打つコミット・工数の記録・TodoWrite は、確かめたことにならない
+        def bash(cmd):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": cmd}}]}}
+        for step in (bash("git add -A && git commit -qm fix"), bash("python3 -I ~/Documents/task-management-data/scripts/worklog.py add --kind x"),
+                     tool("TodoWrite"), bash("git push 2>&1 | tail -1")):
+            self.assertIsNotNone(verify.judge(turn(tool("Edit"), result(), step, result(), say("直りました。"))), step)
+        for step in (bash("python3 -m pytest -q && git commit -qm fix"), tool("Read"), bash("npm test")):
+            self.assertIsNone(verify.judge(turn(tool("Edit"), result(), step, result(), say("直りました。"))), step)
+
     def test_labeled(self):
         self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（推測）。"))))
 

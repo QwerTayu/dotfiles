@@ -22,6 +22,21 @@ import re
 import sys
 
 CHANGE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# 書き換えのあとに打っても「確かめた」に数えないもの（レビュー R12）。直ったかを見る操作ではない
+BOOKKEEPING_TOOLS = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop"}
+BOOKKEEPING_BASH = re.compile(r"\s*(?:cd\s+\S+|git\s+(?:-C\s+\S+\s+)?(?:add|commit|push)\b.*|\S*python3?\b.*worklog\.py\b.*|(?:tail|head)(?:\s+-\S+)*|true|:)?\s*")
+
+
+def is_check(b: dict) -> bool:
+    """書き換えのあとの呼び出しが、確かめる操作か。Bash は、つないだコマンドのどれかが記録・コミット以外なら確かめたとみなす。"""
+    name = b.get("name", "")
+    if name in CHANGE_TOOLS or name in BOOKKEEPING_TOOLS:
+        return False
+    if name == "Bash":
+        cmd = re.sub(r"\d?>&\d|2>/dev/null", "", (b.get("input") or {}).get("command", ""))
+        segs = [seg for seg in re.split(r"&&|\|\||[;|\n]", cmd) if seg.strip()]
+        return not segs or not all(BOOKKEEPING_BASH.fullmatch(seg) for seg in segs)
+    return True
 CLAIM = re.compile(r"(?:直り|動き|反映され|解消し|解消され|通り|成功し|開き|表示され)ました"
                    r"|直った|動いた|動いています|動くようになり|反映されています|問題なく動|正しく動")
 LABEL = re.compile(r"確かめていない|確かめていません|未確認|推測|試していない|試していません")
@@ -61,9 +76,9 @@ def judge(turn: list[dict], last_message: str | None = None) -> str | None:
     m = CLAIM.search(text)
     if not m or LABEL.search(text):
         return None
-    tools = [b.get("name", "") for b in steps if b["type"] == "tool_use"]
-    changed = [i for i, n in enumerate(tools) if n in CHANGE_TOOLS]
-    if not changed or any(n not in CHANGE_TOOLS for n in tools[changed[-1] + 1:]):
+    tools = [b for b in steps if b["type"] == "tool_use"]
+    changed = [i for i, b in enumerate(tools) if b.get("name") in CHANGE_TOOLS]
+    if not changed or any(is_check(b) for b in tools[changed[-1] + 1:]):
         return None
     return (f"返事に「{m.group(0)}」とあるが、最後にファイルを書き換えたあと、確かめる操作（コマンド・読み直し・画面）をしていない。"
             "実物で確かめてから言うか、「確かめていない（推測）」と書いて確かめ方を添えてから終える"
