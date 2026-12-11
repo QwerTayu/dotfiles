@@ -595,6 +595,34 @@ class PersonalPush(unittest.TestCase):
         for cmd in ("git push origin HEAD", "git push origin HEAD:main"):  # 送り元の HEAD は、今のブランチのこと
             self.assertEqual(self.judge(cmd)[0], "allow", cmd)
 
+    def test_deploy_workflow_asks(self):
+        # レビュー R14：main への push で GitHub Pages に公開するリポジトリは、聞かずに許さない（ユーザーが決めた）
+        wf = ("name: Deploy to GitHub Pages\non:\n  push:\n    branches: [ main ]\n  workflow_dispatch:\njobs:\n  deploy:\n"
+              "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/deploy-pages@v4\n")
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/deploy.yml", wf, "add deploy")
+        self.assertEqual(self.judge("git push")[0], "ask")
+        self.git("switch", "-q", "-c", "feat")
+        self.commit("b.txt", "x\n", "b")
+        self.assertEqual(self.judge("git push -u origin feat")[0], "allow")  # main のときだけ動く
+
+    def test_ci_and_tag_workflows_allowed(self):
+        # テストだけの CI や、タグでだけ動くデプロイは、ふつうのブランチの push では聞かない
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/test.yml", "name: test\non: [push, pull_request]\njobs:\n  t:\n    steps:\n      - run: cargo build --release && npm test\n", "ci")
+        self.commit(".github/workflows/publish.yml", "name: publish\non:\n  push:\n    tags: [ 'v*' ]\njobs:\n  p:\n    steps:\n      - run: npm publish\n", "pub")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_push_ask_list(self):
+        # GitHub の外でデプロイするリポジトリは、いつも聞く一覧に書く
+        saved = getattr(guard, "push_ask_list", None)
+        guard.push_ask_list = lambda: {"sample"}
+        try:
+            self.commit("b.txt", "hello\n", "add b")
+            self.assertEqual(self.judge("git push")[0], "ask")
+        finally:
+            guard.push_ask_list = saved
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")

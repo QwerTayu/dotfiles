@@ -1451,6 +1451,54 @@ def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: b
     return found
 
 
+PUSH_ASK_LIST = os.path.expanduser("~/dotfiles-private/claude/push-ask.txt")  # GitHub の外でデプロイするリポジトリなど
+DEPLOY_WORDS = re.compile(r"(?i)\b(?:deploy\w*|gh-pages|pages|publish\w*|wrangler|vercel|netlify|firebase|surge)\b")
+
+
+def push_ask_list(path: str = PUSH_ASK_LIST) -> set[str]:
+    """push をいつも聞くリポジトリの名前（1 行 1 つ。# から後は説明）。"""
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return set()
+    return {l.split("#")[0].strip() for l in lines if l.split("#")[0].strip()}
+
+
+def deploy_workflow(path: str, src: str, dst: str) -> str | None:
+    """src の .github/workflows のうち、dst への push で動き、デプロイらしいもののファイル名（レビュー R14）。
+    YAML を読まずに形で見るので大まか。ワークフローのフォルダがない・読めないときは「なし」とみなす
+    （リポジトリ自体を読めないときは、scan_push が「読み取れない」で聞く）。"""
+    names = git_out(path, "ls-tree", "--name-only", f"{src}:.github/workflows")
+    for f in (names or "").splitlines():
+        if not f.endswith((".yml", ".yaml")):
+            continue
+        t = git_out(path, "show", f"{src}:.github/workflows/{f}") or ""
+        on = re.search(r"(?ms)^['\"]?on['\"]?\s*:(.*?)(?=^\S|\Z)", t)
+        block = on.group(1) if on else ""
+        if not re.search(r"\bpush\b", block) or not DEPLOY_WORDS.search(t):
+            continue
+        pm = re.search(r"(?ms)^([ \t]*)push\s*:(.*?)(?=^\1\S|\Z)", block)
+        sub = pm.group(2) if pm else ""
+        lists = {}
+        for key in ("branches", "branches-ignore", "tags"):
+            m = re.search(rf"(?m)^\s*{key}\s*:\s*\[([^\]]*)\]", sub)
+            if m:
+                lists[key] = [x.strip(" '\"") for x in m.group(1).split(",") if x.strip()]
+                continue
+            m = re.search(rf"(?ms)^([ \t]*){key}\s*:\s*\n((?:\1[ \t]+-.*\n?)*)", sub)
+            if m:
+                lists[key] = [x.strip().lstrip("-").strip(" '\"") for x in m.group(2).splitlines() if x.strip()]
+        if "tags" in lists and "branches" not in lists and "branches-ignore" not in lists:
+            continue  # タグでだけ動く
+        import fnmatch
+        if "branches" in lists and not any(fnmatch.fnmatch(dst, b) for b in lists["branches"]):
+            continue
+        if any(fnmatch.fnmatch(dst, b) for b in lists.get("branches-ignore", [])):
+            continue
+        return f
+    return None
+
+
 def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
     """個人のリポジトリへのふつうの push なら (リポジトリ名, フォルダ, 送る範囲の一覧)。そうでなければ None。"""
     path, sub, args, _ = git_parts(c)
@@ -1495,7 +1543,7 @@ def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
         r = src and dst and remote and push_range(path, remote, src, dst)
         if not r:
             return None
-        ranges.append(r)
+        ranges.append(r + (dst,))
     return matches[0].group(1), path, ranges
 
 
@@ -1523,11 +1571,21 @@ def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
         private = infos_meta[name][1]
         if not private and patterns is None:
             found.append(f"漏らしたくない言葉のリスト（{SCAN_LIST}）を読めない")
-        for base, src in ranges:
+        for base, src, _ in ranges:
             found += scan_push(path, base, src, None if private else patterns, binaries=not private)
+    notes = []  # 漏れのほかに、push で起きること（デプロイなど）
+    for name, path, ranges in infos:
+        if name in push_ask_list():
+            notes.append(f"いつも聞くと決めたリポジトリ（{PUSH_ASK_LIST}）")
+        for _, src, dst in ranges:
+            wf = deploy_workflow(path, src, dst)
+            if wf:
+                notes.append(f"{dst} への push で、デプロイのワークフロー（{wf}）が動く")
     names = "・".join(sorted({i[0] for i in infos}))
-    if found:
-        return "ask", f"{names} へ送るコミットに、次のものが入っているかもしれない：{'・'.join(dict.fromkeys(found))}。中身を見て判断する"
+    if found or notes:
+        msg = [f"{names} へ送るコミットに、次のものが入っているかもしれない：{'・'.join(dict.fromkeys(found))}" if found else "",
+               "・".join(dict.fromkeys(notes))]
+        return "ask", "。".join(m for m in msg if m) + "。中身を見て判断する"
     return "allow", f"個人のリポジトリ（{names}）へのふつうの push。送るコミットに秘密の値・個人情報は見つからなかった"
 
 
