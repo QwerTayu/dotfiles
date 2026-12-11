@@ -281,11 +281,527 @@ class Rm(unittest.TestCase):
         self.assertIsNone(self.bash("docker volume ls -q | xargs docker volume rm"))
         self.assertIn("push する", self.bash("find . -maxdepth 1 -exec git -C {} push \\;")[1])
 
+    def test_reversible(self):
+        # 2026-12-11：戻せるもの（作り直せる生成物・コミット済みで変更のないもの）は聞かない。
+        # 12-09〜12-11 の rm の確認 35 件の大半は .wrangler/state・node_modules だった
+        import subprocess
+        r = tempfile.mkdtemp()
+        run = lambda *a: subprocess.run(["git", "-C", r, *a], capture_output=True, check=True)
+        run("init", "-q")
+        for rel, text in (("a.txt", "a"), ("src/b.txt", "b"), (".gitignore", "node_modules/\n.wrangler/\n.env\n*.tmp.mjs\n"),
+                          ("node_modules/x/i.js", ""), (".wrangler/state/d.db", ""), (".env", "SECRET=1"),
+                          ("t.tmp.mjs", ""), ("new.txt", ""), ("src/c.txt", "c")):
+            os.makedirs(os.path.dirname(os.path.join(r, rel)) or r, exist_ok=True)
+            Path(r, rel).write_text(text)
+        run("add", "a.txt", "src/b.txt", "src/c.txt", ".gitignore")
+        run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i")
+        Path(r, "src/c.txt").write_text("changed")
+        j = lambda p: os.path.join(r, p)
+        for p in ("node_modules", ".wrangler/state", "t.tmp.mjs", "a.txt"):
+            self.assertTrue(guard.reversible(j(p)), p)
+        # .env は gitignore されていても作り直せない。変更のあるもの・コミットしていないもの・リポジトリそのものは聞く
+        for p in (".env", "new.txt", "src", "src/c.txt", "", "missing"):
+            self.assertFalse(guard.reversible(j(p)), p)
+        orig = guard.in_temp
+        guard.in_temp = lambda p: False  # mkdtemp は一時の場所なので、ここだけ外す
+        try:
+            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf node_modules .wrangler/state a.txt", "/"), [])
+            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm -rf node_modules .env", "/")], [j(".env")])
+            # cd が失敗するかもしれないとき・ワイルドカードは、戻せるかを決められないので聞く
+            self.assertTrue(guard.rm_targets(f"cd {r}/nope; rm -rf node_modules", "/"))
+            self.assertTrue(guard.rm_targets(f"cd {r} && rm -rf *.txt", "/"))
+        finally:
+            guard.in_temp = orig
+
+    def test_regenerable_prefix_must_be_ignored(self):
+        # レビュー R4：追跡している build/ の中の、別の行（*.env）で無視しているファイルは、作り直せる生成物ではない
+        import subprocess
+        r = tempfile.mkdtemp()
+        run = lambda *a: subprocess.run(["git", "-C", r, *a], capture_output=True, check=True)
+        run("init", "-q")
+        for rel, text in ((".gitignore", "*.env\nnode_modules/\n"), ("tools/build/keep.txt", "k"),
+                          ("tools/build/prod.env", "SECRET=1"), ("tools/build/node_modules/x.js", "")):
+            os.makedirs(os.path.dirname(os.path.join(r, rel)), exist_ok=True)
+            Path(r, rel).write_text(text)
+        run("add", ".gitignore", "tools/build/keep.txt")
+        run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i")
+        self.assertFalse(guard.reversible(os.path.join(r, "tools/build/prod.env")))
+        self.assertTrue(guard.reversible(os.path.join(r, "tools/build/node_modules")))
+
+    def test_session_made(self):
+        # 2026-12-11：このセッションで作ったファイルは聞かない。作った証拠（Write で新しく作った・Bash の書き込み先）があるものだけ（レビュー R1）
+        import json, subprocess, time, datetime
+        r = tempfile.mkdtemp()
+        subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+        before = Path(r, "notes-2025.txt"); before.write_text("x")  # セッションより前からある
+        tracked = Path(r, "tracked.txt"); tracked.write_text("t")
+        subprocess.run(["git", "-C", r, "add", "tracked.txt"], check=True)
+        time.sleep(1.1)
+        start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        time.sleep(0.1)
+        j = lambda p: os.path.join(r, p)
+        # Claude が作ったもの
+        for p in ("probe-tmp.mjs", "out.log", "touched.txt", "notes.md"):
+            Path(r, p).write_text("p")
+        os.makedirs(j("scratch/sub"))
+        Path(r, "scratch/a.txt").write_text("")
+        Path(r, "scratch/sub/b.txt").write_text("")
+        # ユーザー（やほかのセッション）が途中で作ったもの
+        Path(r, ".env").write_text("SECRET=1")
+        os.makedirs(j("drafts"))
+        Path(r, "drafts/chapter1.md").write_text("user")
+        Path(r, "drafts/claude.md").write_text("claude")
+        Path(r, "denied.txt").write_text("d")
+        subprocess.run(["sed", "-i", "", "s/x/y/", str(before)], check=True)  # 前からあるファイルを書き換えると、作られた時刻が新しくなる
+        uses, n = [], [0]
+
+        def use(name, inp, result="ok", error=False, cwd=r):
+            n[0] += 1
+            i = f"t{n[0]}"
+            uses.append({"type": "assistant", "cwd": cwd, "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}})
+            uses.append({"type": "user", "cwd": cwd, "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": result, "is_error": error}]}})
+
+        use("Bash", {"command": "cat > probe-tmp.mjs && node probe-tmp.mjs > out.log; touch touched.txt"})
+        use("Write", {"file_path": j("notes.md")}, f"File created successfully at: {j('notes.md')}")
+        use("Bash", {"command": "mkdir scratch && mkdir scratch/sub && echo a > scratch/a.txt && echo b > scratch/sub/b.txt"})
+        use("Bash", {"command": "cat .env.example"})  # 名前が似ているだけ
+        use("Write", {"file_path": j("drafts/claude.md")}, f"File created successfully at: {j('drafts/claude.md')}")
+        use("Write", {"file_path": j("tracked.txt")}, "The file has been updated successfully.")
+        use("Bash", {"command": "echo d > denied.txt"}, "Permission denied", error=True)  # 失敗・拒否した呼び出しは数えない
+        use("Bash", {"command": f"rm {j('notes-2025.txt')}"}, "denied by user", error=True)  # 断られた rm を打ち直す形
+        use("Bash", {"command": "rm .env"})  # 今打とうとしているコマンド自身
+        lines = [{"type": "user", "timestamp": start, "message": {"content": "x"}}] + uses
+        t = Path(tempfile.mkdtemp(), "t.jsonl")
+        t.write_text("\n".join(json.dumps(e) for e in lines))
+        made = guard.SessionMade(str(t), f"t{n[0]}")
+        for p in ("probe-tmp.mjs", "out.log", "touched.txt", "notes.md", "scratch/sub/b.txt", "scratch"):
+            self.assertTrue(made(j(p)), p)
+        for p in (".env", "drafts", "denied.txt", "notes-2025.txt", "tracked.txt"):
+            self.assertFalse(made(j(p)), p)
+        self.assertFalse(guard.SessionMade(None)(j("notes.md")))
+        orig = guard.in_temp
+        guard.in_temp = lambda p: False
+        try:
+            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf probe-tmp.mjs scratch", "/", made), [])
+            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm .env probe-tmp.mjs", "/", made)], [j(".env")])
+        finally:
+            guard.in_temp = orig
+
+    def test_session_made_edit_first_and_parents(self):
+        # 4 回目の確かめ役の指摘：上書きした・書き換えたあとに追記したファイルは作ったとみなさない。mkdir -p の親と、
+        # 値を取るオプション付きの git clone の行き先は、作ったとみなす
+        import json, subprocess, time, datetime
+        r = tempfile.mkdtemp()
+        subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+        old = Path(r, "presession.log")
+        old.write_text("x")
+        time.sleep(1.1)
+        start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        time.sleep(0.1)
+        j = lambda p: os.path.join(r, p)
+        Path(r, "add_created_at.sql").write_text("new")  # セッション中にできたが、Claude は Write で上書きしただけ
+        subprocess.run(["sed", "-i", "", "s/x/y/", str(old)], check=True)  # Edit と同じく、作られた時刻が新しくなる
+        with open(old, "a") as f:
+            f.write("more")
+        os.makedirs(j("parentdir/sub/leaf"))
+        os.makedirs(j("samplerepo"))
+        uses, n = [], [0]
+
+        def use(name, inp, result="ok"):
+            n[0] += 1
+            uses.append({"type": "assistant", "cwd": r, "message": {"content": [{"type": "tool_use", "id": f"t{n[0]}", "name": name, "input": inp}]}})
+            uses.append({"type": "user", "cwd": r, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n[0]}", "content": result}]}})
+
+        use("Write", {"file_path": j("add_created_at.sql")}, f"The file {j('add_created_at.sql')} has been updated successfully.")
+        use("Edit", {"file_path": str(old)})
+        use("Bash", {"command": "echo more >> presession.log"})
+        use("Bash", {"command": "mkdir -p parentdir/sub/leaf"})
+        use("Bash", {"command": "git clone --depth 1 https://github.com/example/samplerepo"})
+        t = Path(tempfile.mkdtemp(), "t.jsonl")
+        t.write_text("\n".join(json.dumps(e) for e in [{"type": "user", "timestamp": start, "message": {"content": "x"}}] + uses))
+        made = guard.SessionMade(str(t), "zz")
+        self.assertFalse(made(j("add_created_at.sql")))
+        self.assertFalse(made(str(old)))
+        self.assertTrue(made(j("parentdir")))
+        self.assertTrue(made(j("samplerepo")))
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 
     def test_ask_needs_description(self):
         self.assertEqual(self.bash("rm ~/x", desc="")[0], "deny")
+
+
+class PersonalPush(unittest.TestCase):
+    """個人のリポジトリへの push は、送るコミットに秘密の値・個人情報がなければ聞かない（2026-12-11）。"""
+
+    def setUp(self):
+        import subprocess
+        self.r = tempfile.mkdtemp()
+        self.git = lambda *a: subprocess.run(["git", "-C", self.r, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", *a],
+                                             capture_output=True, text=True, check=True).stdout.strip()
+        self.git("init", "-q", "-b", "main")
+        self.commit("a.txt", "base\n/Users/old/path\n", "base")
+        self.git("remote", "add", "origin", "https://github.com/QwerTayu/sample.git")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("config", "branch.main.remote", "origin")
+        self.git("config", "branch.main.merge", "refs/heads/main")
+        self.saved = guard.scan_patterns, guard.repo_info, guard.fork_parent
+        guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"/Users/[A-Za-z]", 2))]
+        guard.repo_info = lambda name: (guard.OWNER, False)
+        guard.fork_parent = lambda name: None
+
+    def tearDown(self):
+        guard.scan_patterns, guard.repo_info, guard.fork_parent = self.saved
+
+    def commit(self, name, text, msg):
+        Path(self.r, name).write_text(text)
+        self.git("add", name)
+        self.git("commit", "-qm", msg)
+
+    def judge(self, cmd):
+        return guard.judge({"tool_name": "Bash", "cwd": self.r, "tool_input": {"command": cmd, "description": "push する"}})
+
+    def test_clean_push_allowed(self):
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push", "git push -u origin main", "git push origin HEAD", "git push 2>&1 | tail -1"):
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_work_branch_allowed(self):
+        self.git("switch", "-q", "-c", "feat")
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertEqual(self.judge("git push -u origin feat")[0], "allow")
+
+    def test_found_asks(self):
+        self.commit("b.txt", "see /Users/someone/x\n", "add b")
+        r = self.judge("git push")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("手元のホームのパス", r[1])
+        self.assertNotIn("/Users/someone", r[1])  # 当たった文字そのものは画面に出さない
+
+    def test_message_and_secret(self):
+        self.commit("b.txt", "x\n", "add b\n\n- moved from /Users/me/tmp")  # 本文の「- 」で始まる行も見る
+        self.assertIn("手元のホームのパス", self.judge("git push")[1])
+        self.git("reset", "-q", "--hard", "origin/main")
+        self.commit("c.txt", "token=" + FAKE_GH + "\n", "add c")
+        self.assertIn("GitHub のトークン", self.judge("git push")[1])
+
+    def test_removed_lines_not_counted(self):
+        self.commit("a.txt", "base\n", "drop old path")  # /Users/old/path を消すだけ
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_private_repo_skips_personal_list(self):
+        guard.repo_info = lambda name: (guard.OWNER, True)
+        self.commit("b.txt", "see /Users/someone/x\n", "add b")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_still_asks(self):
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("tag", "v1")
+        for cmd in ("git push --force", "git push -f origin main", "git push origin +main", "git push origin v1", "git push --tags",
+                    "git push origin --delete old", "git push --all", "git commit -qam x && git push", "for i in 1; do git push; done"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+        self.git("remote", "set-url", "origin", "https://github.com/nutfes/sample.git")  # Organization はどのブランチでも聞く
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_merge_lines_scanned(self):
+        # レビュー R2：衝突を直すときなどに、マージのコミットの中だけで足した行も調べる
+        self.git("switch", "-q", "-c", "side")
+        self.commit("s.txt", "side\n", "side")
+        self.git("switch", "-q", "main")
+        self.commit("m.txt", "main\n", "main")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "side")
+        Path(self.r, "evil.txt").write_text("see /Users/someone/x\n")
+        self.git("add", "evil.txt")
+        self.git("commit", "-qm", "merge side")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_tag_refspec_asks(self):
+        # レビュー R3：main:refs/tags/v9 のように、送り先にタグを書くと GitHub にタグができる
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin main:refs/tags/v9", "git push origin HEAD:refs/tags/release",
+                    "git push origin main:refs/notes/x"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_transferred_repo_asks(self):
+        # レビュー R5：古い QwerTayu/<名前> の URL でも、GitHub は移った先へ転送する。持ち主が違えば聞く
+        guard.repo_info = lambda name: ("someorg", False)
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+
+    def test_committer_scanned(self):
+        # レビュー R6：cherry-pick・rebase などで作者とコミッターが違うとき、コミッターも調べる
+        import subprocess
+        Path(self.r, "b.txt").write_text("hello\n")
+        self.git("add", "b.txt")
+        subprocess.run(["git", "-C", self.r, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-qm", "add b"],
+                       env={**os.environ, "GIT_COMMITTER_NAME": "c", "GIT_COMMITTER_EMAIL": "x@Users/me"}, check=True)
+        guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"@Users/me"))]
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_non_ascii_file_name_scanned(self):
+        # レビュー R7：core.quotePath が既定だと、日本語のファイル名は 8 進の形で出て、言葉に当たらない
+        self.commit("秘密の名前.txt", "x\n", "add file")
+        guard.scan_patterns = lambda: [("秘密の言葉", __import__("re").compile("秘密の名前"))]
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_diff_line_in_message(self):
+        # レビュー R8：メッセージに差分を貼ると、その後ろのメッセージを調べなくなっていた
+        self.commit("b.txt", "hello\n", "add b\n\ndiff --git a/x b/x\nmoved from /Users/me/tmp")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_push_config_asks(self):
+        # レビュー R9：push.default=matching や remote.origin.push があると、今のブランチのほかも送られる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("config", "push.default", "matching")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.git("config", "--unset", "push.default")
+        self.git("config", "remote.origin.push", "refs/heads/*:refs/heads/*")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.assertNotEqual(self.judge("git push origin")[0], "allow")
+
+    def test_gh_failure_asks(self):
+        # ユーザーが決めた（2026-12-11）：gh で持ち主・fork かを調べられないときは、漏れが見つからなくても聞く。
+        # git の push は osxkeychain のトークンで動くので、gh だけが失敗することがある
+        guard.repo_info = lambda name: (None, None)
+        self.commit("b.txt", "hello\n", "add b")
+        r = self.judge("git push")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("gh", r[1])
+
+    def test_trusted_repo_not_scanned(self):
+        # レビュー R10：調べずに許すと決めたリポジトリ（task-management-data）は、gh api が失敗しても聞かない
+        import re
+        saved = guard.TRUSTED_PUSH
+        guard.TRUSTED_PUSH = [(self.r, re.compile(r"https://github\.com/QwerTayu/sample\.git"))]
+        guard.repo_info = lambda name: (None, None)
+        try:
+            self.commit("b.txt", "see /Users/someone/x\n", "add b")
+            self.assertEqual(self.judge("git push")[::2], ("allow", "trusted-push"))
+        finally:
+            guard.TRUSTED_PUSH = saved
+
+    def test_merge_from_remote_allowed(self):
+        # 確かめ役の指摘：リモートにもうある変更を取り込んだだけのマージで、その中身に当たって聞いていた
+        self.git("switch", "-q", "-c", "up")
+        self.commit("u.txt", "see /Users/someone/x\n", "up")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("switch", "-q", "main")
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_push_remote_config_asks(self):
+        # 確かめ役の指摘：git push の送り先は remote.pushDefault や branch.<名前>.pushRemote でも変わる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("remote", "add", "gh", "git@github.com:QwerTayu/sample.git")
+        self.git("config", "remote.gh.push", "refs/heads/*:refs/heads/*")
+        self.git("config", "remote.pushDefault", "gh")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.git("config", "--unset", "remote.pushDefault")
+        self.git("config", "branch.main.pushRemote", "gh")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+
+    def test_follow_tags_asks(self):
+        # 確かめ役の指摘：push.followTags=true だと、ふつうの git push でも注釈付きのタグが送られる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("tag", "-a", "v1", "-m", "v1")
+        self.git("config", "push.followTags", "true")
+        for cmd in ("git push", "git push origin main"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_heads_refspec_allowed(self):
+        # 確かめ役の参考：refs/heads/ を書いただけのふつうの push まで聞いていた
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin refs/heads/main:refs/heads/main", "git push origin HEAD:refs/heads/main"):
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_octopus_merge_scanned(self):
+        # 2 回目の確かめ役の指摘：git は octopus マージの remerge-diff を作らないので、中だけで足した行を見落としていた
+        for b in ("x", "y"):
+            self.git("switch", "-q", "-c", b, "main")
+            self.commit(f"{b}.txt", f"{b}\n", b)
+        self.git("switch", "-q", "main")
+        self.commit("m.txt", "m\n", "m")  # main も進めておかないと、早送りされて親が 2 つのマージになる
+        self.git("merge", "-q", "--no-commit", "x", "y")
+        self.git("commit", "-qm", "octopus")
+        self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 3)
+        self.assertEqual(self.judge("git push")[0], "allow")  # 中で何も足していなければ、今までどおり聞かない
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.git("merge", "-q", "--no-commit", "x", "y")
+        Path(self.r, "octo.txt").write_text("octo /Users/leak/o\n")
+        self.git("add", "octo.txt")
+        self.git("commit", "-qm", "octopus")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_push_to_branch_named_head_asks(self):
+        # 2 回目の確かめ役の指摘：main:refs/heads/HEAD は、リモートに HEAD という名前のブランチを作る
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin main:refs/heads/HEAD", "git push origin main:HEAD", "git push origin HEAD:HEAD",
+                    "git push origin refs/heads/main:HEAD"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+        for cmd in ("git push origin HEAD", "git push origin HEAD:main"):  # 送り元の HEAD は、今のブランチのこと
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_deploy_workflow_asks(self):
+        # レビュー R14：main への push で GitHub Pages に公開するリポジトリは、聞かずに許さない（ユーザーが決めた）
+        wf = ("name: Deploy to GitHub Pages\non:\n  push:\n    branches: [ main ]\n  workflow_dispatch:\njobs:\n  deploy:\n"
+              "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/deploy-pages@v4\n")
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/deploy.yml", wf, "add deploy")
+        self.assertEqual(self.judge("git push")[0], "ask")
+        self.git("switch", "-q", "-c", "feat")
+        self.commit("b.txt", "x\n", "b")
+        self.assertEqual(self.judge("git push -u origin feat")[0], "allow")  # main のときだけ動く
+
+    def test_workflow_run_deploy_asks(self):
+        # 4 回目の確かめ役の指摘：CI のあとに workflow_run で動くデプロイを見落としていた
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/deploy.yml", "name: deploy\non:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]\n"
+                    "    branches: [main]\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy\n", "deploy")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
+    def test_ci_and_tag_workflows_allowed(self):
+        # テストだけの CI や、タグでだけ動くデプロイは、ふつうのブランチの push では聞かない
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/test.yml", "name: test\non: [push, pull_request]\njobs:\n  t:\n    steps:\n      - run: cargo build --release && npm test\n", "ci")
+        self.commit(".github/workflows/publish.yml", "name: publish\non:\n  push:\n    tags: [ 'v*' ]\njobs:\n  p:\n    steps:\n      - run: npm publish\n", "pub")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
+    def test_publish_words(self):
+        # 4 回目の確かめ役の 6：テストの結果を出すだけの action（publish-unit-test-result-action）はデプロイではない。
+        # npm publish などの公開のコマンドと、PyPI に出す action はデプロイとみなす
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/test.yml", "name: test\non: [push]\njobs:\n  t:\n    steps:\n      - run: npm test\n"
+                    "      - uses: EnricoMi/publish-unit-test-result-action@v2\n", "ci")
+        self.assertEqual(self.judge("git push")[0], "allow")
+        for step in ("run: npm publish", "run: pnpm publish --no-git-checks", "run: cargo publish", "run: uv publish",
+                     "uses: pypa/gh-action-pypi-publish@release/v1"):
+            self.commit(".github/workflows/rel.yml", f"name: rel\non:\n  push:\n    branches: [main]\njobs:\n  r:\n    steps:\n      - {step}\n", step)
+            self.assertEqual(self.judge("git push")[0], "ask", step)
+
+    def test_push_ask_list(self):
+        # GitHub の外でデプロイするリポジトリは、いつも聞く一覧に書く
+        saved = getattr(guard, "push_ask_list", None)
+        guard.push_ask_list = lambda: {"sample"}
+        try:
+            self.commit("b.txt", "hello\n", "add b")
+            self.assertEqual(self.judge("git push")[0], "ask")
+        finally:
+            guard.push_ask_list = saved
+
+    def test_fork_open_pr_asks(self):
+        # レビュー R15：fork のブランチから親に PR を開いていると、push で相手に通知が飛ぶ
+        saved = getattr(guard, "fork_parent", None), getattr(guard, "fork_open_pr", None)
+        guard.fork_parent = lambda name: "upstream/sample"
+        self.commit("b.txt", "hello\n", "add b")
+        try:
+            for has, want in ((True, "ask"), (None, "ask"), (False, "allow")):
+                guard.fork_open_pr = lambda parent, branch, has=has: has
+                self.assertEqual(self.judge("git push")[0], want, has)
+        finally:
+            guard.fork_parent, guard.fork_open_pr = saved
+
+    def test_missing_list_asks(self):
+        guard.scan_patterns = lambda: None
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertIn("リスト", self.judge("git push")[1])
+
+
+class SecretRead(unittest.TestCase):
+    """cat などで秘密の場所を読むと、中身が会話と記録に入る。読む前に聞く（レビュー R16）。HOME は一時フォルダにする。"""
+
+    def setUp(self):
+        self.saved_home = os.environ.get("HOME")
+        self.home = tempfile.mkdtemp()
+        os.environ["HOME"] = self.home
+        for rel in (".config/cctag/config.env", ".aws/credentials", ".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".ssh/config",
+                    "proj/.env", "proj/.env.example", "proj/.env.local", "proj/readme.md", "proj/setup.sh",
+                    "plain/data.json", "plain/package.json", "plain/.gitignore", "Downloads/client_secret_123.json"):
+            os.makedirs(os.path.dirname(os.path.join(self.home, rel)), exist_ok=True)
+            Path(self.home, rel).write_text("x")
+        self.proj, self.plain = os.path.join(self.home, "proj"), os.path.join(self.home, "plain")
+
+    def tearDown(self):
+        os.environ["HOME"] = self.saved_home
+
+    def check(self, cmd, cwd=None):
+        return guard.check_secret_read(cmd, cwd or self.proj)
+
+    def test_secret_paths_ask(self):
+        for cmd in ("cat ~/.config/cctag/config.env", "head -5 .env", "cat .env.local", "cat < ~/.aws/credentials",
+                    "cat ~/.ssh/id_ed25519", "grep -rn token ~/.config", "cd ~/.config/cctag && cat config.env",
+                    "sed -n 1p ~/Downloads/client_secret_123.json", "cat ~/.config/cctag/*",
+                    # 4 回目の確かめ役の指摘：パスを書かない rg、paste、xargs で読む形
+                    "cd ~/.config && rg -n token", "cd ~/.config && grep -rn token", "paste ~/.config/cctag/config.env",
+                    "ls ~/.config/cctag/* | xargs cat"):
+            self.assertIsNotNone(self.check(cmd), cmd)
+
+    def test_ordinary_reads_pass(self):
+        for cmd in ("cat readme.md", "cat .env.example", "cat ~/.ssh/id_ed25519.pub", "cat ~/.ssh/config", "grep -n env setup.sh",
+                    "ls ~/.config/cctag", "echo token > .env", "rg -n token"):
+            self.assertIsNone(self.check(cmd), cmd)
+        # 4 回目の確かめ役の指摘：jq のフィルタや grep のパターンを、ファイルと取り違えない
+        for cmd in ("jq -r .key data.json", "jq .env package.json", "grep -n .env .gitignore", "grep -rn credentials.json ."):
+            self.assertIsNone(self.check(cmd, self.plain), cmd)
+
+    def test_judge_asks(self):
+        r = guard.judge({"tool_name": "Bash", "cwd": self.home, "tool_input": {"command": "cat ~/.config/cctag/config.env", "description": "x"}})
+        self.assertEqual(r[0], "ask")
+
+
+class GitOutput(unittest.TestCase):
+    """allow にある git diff・log・show も、--output ではファイルを書く（PR #21 の 4 回目の確かめ役の 4）。"""
+
+    def test_output_asks(self):
+        for cmd in ("git diff --output=/tmp/x", "git log -p --output /tmp/x", "git -C ~/dotfiles show --output=x HEAD",
+                    "cd ~/dotfiles && git diff HEAD~1 --output=../x"):
+            self.assertIsNotNone(guard.check_git_output(cmd, "/Users/me/proj"), cmd)
+        r = guard.judge({"tool_name": "Bash", "cwd": "/Users/me/proj", "tool_input": {"command": "git diff --output=x", "description": "x"}})
+        self.assertEqual(r[0], "ask")
+
+    def test_other_options_pass(self):
+        # git は --output を略せない（--outpu はエラー）。--output-indicator-new は別のオプション。-- の後ろはパス
+        for cmd in ("git diff", "git log --oneline", "git diff --output-indicator-new=+", "git diff -- --output",
+                    "git status --output=x", "echo --output=x"):
+            self.assertIsNone(guard.check_git_output(cmd, "/Users/me/proj"), cmd)
+
+
+class SettingsAllow(unittest.TestCase):
+    """allow に足した「読むだけ」のコマンドが、書き込みやコマンドの実行に当たらないか（レビュー R11）。"""
+
+    def test_read_only_entries(self):
+        import json, re
+        allow = json.loads((Path(__file__).resolve().parent.parent / "settings.json").read_text())["permissions"]["allow"]
+        self.assertNotIn("Bash(sed -n *)", allow)  # sed -n 'w <パス>' で書ける
+        self.assertNotIn("Bash(rg *)", allow)  # rg --pre で好きなコマンドを動かせる
+        for e in allow:  # git diff* は git difftool にも当たる。空白を入れて、サブコマンドの名前で区切る
+            self.assertIsNone(re.fullmatch(r"Bash\(git (?:status|log|diff|show|worktree list)\*\)", e), e)
+
+
+class RuleTable(unittest.TestCase):
+    """mistakes.md の「強制」の行に書いた関数が、本当にあるか（pstack の /correct の rule table。2026-12-11）。"""
+    MISTAKES = Path.home() / ".claude/rules/mistakes.md"
+    FILES = {"guard.py": Path(__file__).resolve().parent / "guard.py",
+             "verify.py": Path(__file__).resolve().parent / "verify.py",
+             "worklog.py": Path.home() / "Documents/task-management-data/scripts/worklog.py"}
+
+    def test_enforcers_exist(self):
+        import re
+        if not self.MISTAKES.exists():
+            self.skipTest("mistakes.md がない")
+        lines = [l for l in self.MISTAKES.read_text().splitlines() if l.startswith("- **強制**")]
+        self.assertTrue(lines)
+        lines = [l for l in lines if not l.startswith("- **強制**：なし")]  # 「なし」の行は、候補を書いてよい
+        self.assertTrue(lines)
+        for line in lines:
+            current = None
+            for name in re.findall(r"`([^`]+)`", line):
+                if name.endswith(".py"):
+                    self.assertIn(name, self.FILES, line)
+                    current = self.FILES[name]
+                elif current and current.exists():
+                    self.assertTrue(re.search(rf"(?m)^def {re.escape(name)}\(", current.read_text()), f"{current.name} に {name} がない：{line}")
 
 
 class Summary(unittest.TestCase):
@@ -337,6 +853,14 @@ class Explain(unittest.TestCase):
         self.r("git", "commit", "-q", "--allow-empty", "-m", "feat2")
         s = self.push("git push origin HEAD")
         self.assertIn("origin/feat へ）。コミット 1 件", s)
+
+    def test_push_to_branch_named_head(self):
+        # PR #21 の review-fix の追加 2：送り先の HEAD は、HEAD という名前のブランチを作る。今のブランチ（main）と書かない
+        for cmd in ("git push origin main:HEAD", "git push origin main:refs/heads/HEAD", "git push origin HEAD:HEAD"):
+            s = self.push(cmd)
+            self.assertIn("HEAD という名前のブランチ", s, cmd)
+            self.assertNotIn("origin/main へ", s, cmd)
+        self.assertIn("origin/main へ", self.push("git push origin HEAD:main"))  # 送り元の HEAD は今のブランチ
 
     def test_push_delete_and_force_refspec(self):
         # R2：:feat は削除、+feat は強制
@@ -638,8 +1162,8 @@ class Reading(unittest.TestCase):
             self.assertRegex(self.ask(c) or "", "作る|マージする|コメントする", c)
 
     def test_not_commands(self):
-        for c in self.NOT:
-            self.assertIsNone(self.ask(c), c)
+        for c in self.NOT:  # / から丸ごと探すと秘密の場所を読むことになり聞くので（R16）、作業フォルダは / の外にする
+            self.assertIsNone(self.ask(c, cwd="/Users/me/proj"), c)
 
     def test_unreadable_asks(self):
         self.assertIn("読み取れない", self.ask("git push 'a"))

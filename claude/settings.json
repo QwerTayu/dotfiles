@@ -2,6 +2,23 @@
   "cleanupPeriodDays": 3650,
   "permissions": {
     "allow": [
+      "Bash(cd *)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(wc *)",
+      "Bash(grep *)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git log)",
+      "Bash(git log *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git show *)",
+      "Bash(git worktree list)",
+      "Bash(git worktree list *)",
+      "Bash(git branch --show-current)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git switch *)",
@@ -105,6 +122,10 @@
           {
             "type": "command",
             "command": "$HOME/dotfiles/claude/hooks/worklog-check.sh"
+          },
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/verify.py"
           }
         ]
       }

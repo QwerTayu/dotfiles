@@ -985,8 +985,160 @@ def in_git(path: str) -> bool:
     return r.returncode == 0
 
 
-def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
-    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものは入れない。"""
+# 作り直せる生成物。gitignore されていて、名前がこれに当たるものだけを「戻せる」とみなす
+# （.env や mise.local.toml も gitignore されているが、作り直せないので入れない）
+REGENERABLE = re.compile(r"(?:node_modules|\.wrangler|dist|build|out|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|"
+                         r"\.parcel-cache|\.vite|coverage|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|"
+                         r"\.venv|target|\.gradle|DerivedData|.*\.tmp(?:\..*)?|.*\.pyc)")
+
+
+def git_run(path: str, *args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True)
+
+
+def reversible(p: str) -> bool:
+    """消しても戻せるか：作り直せる生成物（gitignore 済み）か、コミット済みで変更のないものか。
+    pstack の「元に戻せる作業は聞かない」に合わせた（2026-12-11）。読めないときは戻せないとみなす。"""
+    if not os.path.lexists(p) or os.path.islink(p):
+        return False
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    top = git_run(d, "rev-parse", "--show-toplevel")
+    if top.returncode:
+        return False
+    root = os.path.realpath(top.stdout.strip())
+    real = os.path.realpath(p)
+    if real == root or os.path.exists(os.path.join(real, ".git")) or not real.startswith(root + os.sep):
+        return False  # リポジトリそのもの・入れ子のリポジトリ（.git ごと消える）
+    rel = os.path.relpath(real, root)
+    parts = rel.split(os.sep)
+    # 名前が当たった部分までのパス（tools/build）そのものが無視されているときだけ、作り直せる生成物とみなす
+    if any(REGENERABLE.fullmatch(part) and git_run(root, "check-ignore", "-q", os.path.join(*parts[:i + 1])).returncode == 0
+           for i, part in enumerate(parts)):
+        return True
+    tracked = git_run(root, "ls-files", "--", rel)
+    status = git_run(root, "status", "--porcelain", "--ignored", "--", rel)
+    return bool(tracked.stdout.strip()) and tracked.returncode == 0 and status.returncode == 0 and not status.stdout.strip()
+
+
+class SessionMade:
+    """このセッションで作ったファイルか（2026-12-11、ユーザーが「聞かなくていい」と決めた）。
+    作ったとみなすのは、git で管理しておらず、作られた時刻がセッションの始まりより後で、作った証拠があるもの。
+    証拠は、Write が「新しく作った」と返したパスと、成功した Bash の書き込み先（> のリダイレクト・touch・mkdir・tee・
+    cp と mv の行き先・git clone の行き先）だけ。名前が出てきただけのもの、Edit や sed -i で書き換えただけのもの
+    （作られた時刻は新しくなる）、失敗・拒否した呼び出しは数えない（レビュー R1）。
+    始まりは、セッションの最初か、最後にコンパクションした時刻の遅いほう（要約で中身を覚えていないものは数えない）。
+    フォルダは、フォルダそのものを作った証拠があり、中身が全部始まりより後に作られたときだけ。会話の記録は、要るときに 1 回だけ読む。"""
+
+    def __init__(self, transcript: str | None, tool_use_id: str | None = None):
+        self.transcript, self.tool_use_id, self.loaded = transcript, tool_use_id, False
+        self.start, self.created, self.first = None, set(), {}  # first：パスを最初に触った操作が「作る」だったか
+
+    def load(self):
+        if self.loaded:
+            return
+        self.loaded = True
+        if not self.transcript or not os.path.exists(self.transcript):
+            return
+        import datetime
+        uses, results = [], {}
+        with open(self.transcript, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("timestamp") and (self.start is None or e.get("subtype") == "compact_boundary"):
+                    try:
+                        t = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                        self.start = t if self.start is None else max(self.start, t)
+                    except ValueError:
+                        pass
+                c = (e.get("message") or {}).get("content")
+                for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_use" and b.get("id") != self.tool_use_id:
+                        uses.append((b, e.get("cwd") or "/"))
+                    elif b.get("type") == "tool_result":
+                        body = b.get("content")
+                        if isinstance(body, list):
+                            body = " ".join(x.get("text", "") for x in body if isinstance(x, dict))
+                        results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(body or ""))
+        for b, cwd in uses:
+            error, body = results.get(b.get("id"), (True, ""))  # 結果のないもの（途中で止まった）は数えない
+            if error:
+                continue
+            inp, name = b.get("input") or {}, b.get("name")
+            if name in ("Edit", "MultiEdit", "NotebookEdit") and (inp.get("file_path") or inp.get("notebook_path")):
+                self.first.setdefault(os.path.normpath(inp.get("file_path") or inp.get("notebook_path")), False)
+            elif name == "Write" and inp.get("file_path"):
+                self.first.setdefault(os.path.normpath(inp["file_path"]), body.lstrip().startswith("File created successfully"))
+            elif name == "Bash":
+                made, edited = self.bash_effects(inp.get("command", ""), cwd)
+                for p in edited:  # 同じコマンドで作って書き換えたものは、作っていない側に倒す
+                    self.first.setdefault(p, False)
+                for p in made:
+                    self.first.setdefault(p, True)
+        # 最初に触った操作が「作る」だったものだけ。前からあるファイルを Edit・上書き・sed -i で書き換えると作られた時刻が新しくなるので、
+        # そのあとに >> や touch で書いても、作ったとはみなさない（4 回目の確かめ役の指摘）
+        self.created = {p for p, v in self.first.items() if v}
+
+    @staticmethod
+    def bash_effects(cmd: str, cwd: str) -> tuple[set[str], set[str]]:
+        """Bash のコマンドが (作ったパス, 書き換えたパス)。"""
+        sh = parse(cmd, cwd)
+        if not sh:
+            return set(), set()
+        made, edited = {p for p in sh.written if p != "/dev/null"}, set()
+        at = lambda c, a: os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a)))
+        for c in sh.cmds:
+            args = [a for a in positional(c.words[1:]) if "$" not in a]
+            if c.name in ("touch", "mkdir", "tee"):
+                made |= {at(c, a) for a in args}
+                if c.name == "mkdir" and has_flag(c.words[1:], "p", "--parents"):  # 親も作る。前からある親は、作られた時刻で外れる
+                    for a in args:
+                        p = os.path.dirname(at(c, a))
+                        while p not in ("/", os.path.dirname(p)):
+                            made.add(p)
+                            p = os.path.dirname(p)
+            elif c.name in ("cp", "mv") and len(args) >= 2:
+                dst = at(c, args[-1])
+                made |= {os.path.join(dst, os.path.basename(a)) for a in args[:-1]} if os.path.isdir(dst) else set()
+                made.add(dst)
+            elif c.name == "sed" and any(w == "-i" or w.startswith(("-i", "--in-place")) for w in c.words[1:]):
+                edited |= {at(c, a) for a in args if os.path.isfile(at(c, a))}
+            elif c.name == "git" and git_parts(c)[1] == "clone":
+                rest = positional(git_parts(c)[2], "bocuj", ("--branch", "--origin", "--depth", "--config", "--reference",
+                                                             "--template", "--jobs", "--filter"))
+                if rest:
+                    made.add(at(c, rest[1]) if len(rest) > 1 else at(c, re.sub(r"\.git$", "", rest[0].rstrip("/").rsplit("/", 1)[-1])))
+        return made, edited
+
+    def born_after(self, p: str) -> bool:
+        try:
+            return os.stat(p).st_birthtime >= self.start
+        except (OSError, AttributeError):
+            return False
+
+    def __call__(self, p: str) -> bool:
+        if not os.path.lexists(p) or os.path.islink(p):
+            return False
+        self.load()
+        p = os.path.normpath(p)
+        if self.start is None or p not in self.created or not self.born_after(p):
+            return False
+        if os.path.isdir(p):
+            items = [os.path.join(r, n) for r, ds, fs in os.walk(p) for n in ds + fs]
+            if len(items) > 5000 or not all(self.born_after(i) for i in items):
+                return False
+        d = p if os.path.isdir(p) else os.path.dirname(p)
+        tracked = git_run(d, "ls-files", "--", p)
+        return not (tracked.returncode == 0 and tracked.stdout.strip())
+
+
+def rm_targets(cmd: str, cwd: str, made=None) -> list[tuple[str, str]]:
+    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のもの、戻せるもの（reversible）、
+    このセッションで作ったもの（made。SessionMade）は入れない。"""
     out = []
     for c in commands(cmd, cwd, "rm"):
         if c.xargs:
@@ -997,16 +1149,72 @@ def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
                 out.append((a, "変数の中身が読めない"))
             elif in_temp(p) and not c.sure and not os.path.isabs(a) and not in_temp(os.path.join(cwd, a)):
                 out.append((p, f"cd が失敗・省略されると、{os.path.normpath(os.path.join(cwd, a))} を消す"))
-            elif not in_temp(p):
-                out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
+            elif not in_temp(p) and not (c.sure and "*" not in a and "?" not in a and (reversible(p) or (made and made(p)))):
+                out.append((p,"git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
     return out
 
 
-def check_rm(cmd: str, cwd: str) -> str | None:
-    targets = rm_targets(cmd, cwd)
+def check_rm(cmd: str, cwd: str, made=None) -> str | None:
+    targets = rm_targets(cmd, cwd, made)
     if not targets:
         return None
     return "消すもの：" + "、".join(f"{p}（{why}）" for p, why in targets)
+
+
+# ---------- 秘密の場所を読むコマンド ----------
+# cat などで読むと、中身が会話（API に送られる）と会話の記録に入る。読む前に聞く（2026-12-11、PR #21 のレビュー R16）
+
+READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "sed", "awk", "bat", "xxd", "od", "hexdump",
+           "strings", "base64", "nl", "sort", "uniq", "cut", "jq", "yq", "diff", "cmp", "column", "tac", "rev", "fold", "vim", "vi", "nano",
+           "paste", "join", "comm"}
+SECRET_FILES = [re.compile(x) for x in (
+    r"/\.config/cctag/", r"/\.config/gws[^/]*/", r"(?:^|/)client_secret[^/]*\.json$",
+    r"(?:^|/)\.env(?:\.(?!example$|sample$|template$|dist$)[^/]+)?$", r"/\.ssh/id_[^/]+(?<!\.pub)$", r"/\.aws/credentials$",
+    r"/\.netrc$", r"(?:^|/)credentials\.json$", r"\.(?:pem|p12|key)$", r"/\.config/gh/hosts\.yml$")]
+SECRET_DIRS = ["~/.config/cctag", "~/.config/gws", "~/.ssh", "~/.aws", "~/.config/gh"]
+
+
+def check_git_output(cmd: str, cwd: str) -> str | None:
+    """settings の allow にある git diff・log・show でも、--output を付けるとファイルを書く（PR #21 の確かめ役の 4）。
+    git は --output を略せないので、--output と --output= だけを見る。"""
+    sh = parse(cmd, cwd)
+    for c in sh.cmds if sh else []:
+        if c.name != "git":
+            continue
+        _, sub, args, _ = git_parts(c)
+        args = args[:args.index("--")] if "--" in args else args
+        if sub in ("diff", "log", "show", "whatchanged") and any(a == "--output" or a.startswith("--output=") for a in args):
+            return f"git {sub} の --output で、ファイルを書く（上書きする）"
+    return None
+
+
+def check_secret_read(cmd: str, cwd: str) -> str | None:
+    import glob
+    sh = parse(cmd, cwd)
+    if not sh:
+        return None
+    at = lambda c, a: os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a)))
+    paths, named, xargs_read = set(sh.reads), set(), False
+    for c in sh.cmds:
+        args = [a for a in c.words[1:] if not a.startswith("-") and "$" not in a]
+        named |= {at(c, a) for a in args}  # 読むコマンドでなくても、名前に出したもの（ls … | xargs cat の形）
+        if c.name in READERS:
+            paths |= {at(c, a) for a in args}
+            xargs_read = xargs_read or c.xargs
+            recursive = c.name == "rg" or (c.name in ("grep", "egrep", "fgrep") and (has_flag(c.words[1:], "r", "--recursive")
+                                                                                      or has_flag(c.words[1:], "R", "--dereference-recursive")))
+            if recursive and len(args) <= 1:
+                paths.add(c.cwd)  # パスを書かないと、今いるフォルダを丸ごと読む
+    if xargs_read:
+        paths |= named
+    paths = {q for p in paths for q in (glob.glob(p) if any(ch in p for ch in "*?[") else [p])}
+    dirs = [os.path.expanduser(d) for d in SECRET_DIRS]
+    # 本当にあるパスだけを見る（jq のフィルタや grep のパターンを、ファイルと取り違えない。4 回目の確かめ役の指摘）
+    hits = sorted(p for p in paths if (os.path.isfile(p) and any(rx.search(p) for rx in SECRET_FILES))
+                  or (os.path.isdir(p) and any(d == p or d.startswith(p.rstrip("/") + "/") for d in dirs)))
+    if not hits:
+        return None
+    return f"秘密の値が入っているかもしれない場所を読む：{'、'.join(hits)}。中身が会話と記録に入る"
 
 
 # ---------- 確認の画面に出す説明 ----------
@@ -1173,7 +1381,7 @@ def safe_companion(sh: Shell, c: Cmd, root: str) -> bool:
     if c.name == "git":
         path, sub, gargs, _ = git_parts(c)
         allowed = SAFE_GIT.get(sub)
-        if allowed is None or not plain_git(c) or not git_sure(c) or trusted_root(path) != root:
+        if allowed is None or not plain_git(c) or not git_sure(c) or repo_root(path) != root:
             return False
         gargs = [p for a in gargs for p in (["-" + ch for ch in a[1:]] if re.fullmatch(r"-[qam]{2,}", a) else [a])]  # -qam を -q -a -m に
         i = 0
@@ -1232,6 +1440,257 @@ def allow_trusted(cmd: str, cwd: str) -> str | None:
     if not all(c in pushes or safe_companion(sh, c, root) for c in sh.cmds):
         return None
     return f"確認なしで push してよいリポジトリ（task-management-data）への push（{len(pushes)} 回）"
+
+
+def repo_root(path: str) -> str | None:
+    """worktree でも、元のリポジトリのフォルダ。"""
+    common = git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(os.path.dirname(common) if common.endswith("/.git") else common) if common else None
+
+
+# ---------- 個人のリポジトリへの push：漏れを調べ、なければ聞かない ----------
+# push が怖いのは個人情報が漏れることなので、送るコミットを調べて何もなければ聞かない（2026-12-11、ユーザーが決めた）。
+# Organization のリポジトリ（どのブランチでも）・force・タグ・削除・まとめての push は、今までどおり聞く。
+OWNER = "QwerTayu"
+PERSONAL_URL = re.compile(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/){OWNER}/([A-Za-z0-9._-]+?)(?:\.git)?/?")
+SCAN_LIST = os.path.expanduser("~/dotfiles-private/claude/push-scan.txt")  # 言葉のリスト自体が個人情報なので、非公開の側に置く
+PLAIN_PUSH_FLAGS = {"-q", "--quiet", "-u", "--set-upstream", "-v", "--verbose", "--porcelain", "--no-progress"}
+
+
+def scan_patterns(path: str = SCAN_LIST) -> list | None:
+    """漏らしたくない言葉。1 行 1 つの正規表現で、「 # 」から後はその説明。ファイルがなければ None。"""
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return None
+    out = []
+    for line in lines:
+        pat, _, note = line.partition(" # ")
+        if pat.strip() and not pat.lstrip().startswith("#"):
+            out.append((note.strip() or "個人情報", re.compile(pat.strip(), re.I)))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def repo_meta(name: str) -> tuple[str | None, bool | None, str | None]:
+    """GitHub のリポジトリの (持ち主, 非公開か, fork なら親の owner/名前)。分からないものは None。"""
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", '[.owner.login, .private, (.parent.full_name // "")] | @tsv'],
+                           capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None, None
+    owner, private, parent = (r.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3] if r.returncode == 0 else ("", "", "")
+    return owner or None, {"true": True, "false": False}.get(private), parent or None
+
+
+def repo_info(name: str) -> tuple[str | None, bool | None]:
+    """(持ち主, 非公開か)。分からなければ None（公開として扱う）。
+    移したリポジトリは、古い URL でも移った先の値が返るので、持ち主で見分ける（レビュー R5）。"""
+    return repo_meta(name)[:2]
+
+
+def fork_parent(name: str) -> str | None:
+    return repo_meta(name)[2]
+
+
+def fork_open_pr(parent: str, branch: str) -> bool | None:
+    """fork の branch から、親（parent）に開いている PR があるか。分からなければ None（レビュー R15）。"""
+    jq = f'[.[] | select(.headRefName == {json.dumps(branch)} and .headRepositoryOwner.login == "{OWNER}")] | length'
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--repo", parent, "--author", OWNER, "--state", "open",
+                            "--json", "headRefName,headRepositoryOwner", "--jq", jq], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(r.stdout.strip()) > 0 if r.returncode == 0 and r.stdout.strip().isdigit() else None
+
+
+def push_range(path: str, remote: str, src: str, dst: str) -> tuple[str, str] | None:
+    """送るコミットの範囲（base..src）。手元のブランチでない（タグなど）か、読めなければ None。"""
+    if git_out(path, "rev-parse", "--verify", "-q", f"refs/tags/{src}") or not git_out(path, "rev-parse", "--verify", "-q", f"refs/heads/{src}"):
+        return None
+    target = f"{remote}/{dst}"
+    base = target if git_out(path, "rev-parse", "--verify", "-q", f"refs/remotes/{target}") else (
+        git_out(path, "rev-parse", "--abbrev-ref", f"{remote}/HEAD") or f"{remote}/main")
+    return (base, src) if git_out(path, "rev-parse", "--verify", "-q", base) else None
+
+
+def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: bool = True) -> list[str]:
+    """送るコミットの作者・メッセージ・ファイル名・足した行から、秘密の値と漏らしたくない言葉を探す。
+    当たった文字そのものは返さない（確認の画面と記録に残さない）。"""
+    # メッセージ・作者・コミッターは、差分と別に取る。メッセージに「diff --git 」の行があっても、差分と取り違えない（レビュー R8）
+    meta = git_out(path, "log", "--no-color", "--format=%an <%ae>%n%cn <%ce>%n%B", f"{base}..{src}")
+    text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--remerge-diff", "--no-color", "--no-ext-diff",
+                   "--format=@@commit %h", f"{base}..{src}")
+    # git は octopus マージ（親が 3 つ以上）の remerge-diff を作らないので、それだけは first-parent の差分で調べる
+    octopus = git_out(path, "rev-list", "--min-parents=3", f"{base}..{src}")
+    for sha in (octopus or "").split():
+        diff = git_out(path, "-c", "core.quotePath=false", "show", "--diff-merges=first-parent", "--no-color", "--no-ext-diff",
+                       "--format=@@commit %h", sha)
+        text = None if diff is None or text is None else text + "\n" + diff
+    if text is None or meta is None or octopus is None:
+        return ["送るコミットを読み取れない"]
+    keep, in_diff = [meta], False
+    for line in text.splitlines():
+        if line.startswith("@@commit "):
+            in_diff = False
+        elif line.startswith("diff --git "):
+            in_diff = True
+        elif in_diff and not line.startswith(("+", "Binary files")):
+            continue  # 消した行・前後の行は、送っても新しく漏れるものではない
+        keep.append(line)
+    body = "\n".join(keep)
+    found = [name for name, pat in SECRETS if any(is_secret(name, m) for m in re.finditer(pat, body))]
+    found += [note for note, rx in patterns or [] if rx.search(body)]
+    if binaries and re.search(r"(?m)^Binary files", body):
+        found.append("画像などのバイナリ（中身を調べられない）")
+    return found
+
+
+PUSH_ASK_LIST = os.path.expanduser("~/dotfiles-private/claude/push-ask.txt")  # GitHub の外でデプロイするリポジトリなど
+# publish は、公開のコマンドと PyPI に出す action だけ（publish-unit-test-result-action などを拾わない。PR #21 の確かめ役の 6）
+DEPLOY_WORDS = re.compile(r"(?i)\b(?:deploy\w*|gh-pages|pages|wrangler|vercel|netlify|firebase|surge|pypi-publish|twine upload"
+                          r"|(?:npm|pnpm|yarn(?: npm)?|bun|cargo|poetry|uv|flit|hatch|gem|dotnet nuget) (?:publish|push))\b")
+
+
+def push_ask_list(path: str = PUSH_ASK_LIST) -> set[str]:
+    """push をいつも聞くリポジトリの名前（1 行 1 つ。# から後は説明）。"""
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return set()
+    return {l.split("#")[0].strip() for l in lines if l.split("#")[0].strip()}
+
+
+def deploy_workflow(path: str, src: str, dst: str) -> str | None:
+    """src の .github/workflows のうち、dst への push で動き、デプロイらしいもののファイル名（レビュー R14）。
+    YAML を読まずに形で見るので大まか。ワークフローのフォルダがない・読めないときは「なし」とみなす
+    （リポジトリ自体を読めないときは、scan_push が「読み取れない」で聞く）。"""
+    names = git_out(path, "ls-tree", "--name-only", f"{src}:.github/workflows")
+    for f in (names or "").splitlines():
+        if not f.endswith((".yml", ".yaml")):
+            continue
+        t = git_out(path, "show", f"{src}:.github/workflows/{f}") or ""
+        on = re.search(r"(?ms)^['\"]?on['\"]?\s*:(.*?)(?=^\S|\Z)", t)
+        block = on.group(1) if on else ""
+        if not re.search(r"\b(?:push|workflow_run)\b", block) or not DEPLOY_WORDS.search(t):
+            continue
+        pm = re.search(r"(?ms)^([ \t]*)(?:push|workflow_run)\s*:(.*?)(?=^\1\S|\Z)", block)  # workflow_run は、push のあとの CI から動く
+        sub = pm.group(2) if pm else ""
+        lists = {}
+        for key in ("branches", "branches-ignore", "tags"):
+            m = re.search(rf"(?m)^\s*{key}\s*:\s*\[([^\]]*)\]", sub)
+            if m:
+                lists[key] = [x.strip(" '\"") for x in m.group(1).split(",") if x.strip()]
+                continue
+            m = re.search(rf"(?ms)^([ \t]*){key}\s*:\s*\n((?:\1[ \t]+-.*\n?)*)", sub)
+            if m:
+                lists[key] = [x.strip().lstrip("-").strip(" '\"") for x in m.group(2).splitlines() if x.strip()]
+        if "tags" in lists and "branches" not in lists and "branches-ignore" not in lists:
+            continue  # タグでだけ動く
+        import fnmatch
+        if "branches" in lists and not any(fnmatch.fnmatch(dst, b) for b in lists["branches"]):
+            continue
+        if any(fnmatch.fnmatch(dst, b) for b in lists.get("branches-ignore", [])):
+            continue
+        return f
+    return None
+
+
+def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
+    """個人のリポジトリへのふつうの push なら (リポジトリ名, フォルダ, 送る範囲の一覧)。そうでなければ None。"""
+    path, sub, args, _ = git_parts(c)
+    if sub != "push" or not plain_git(c) or c.loop:
+        return None
+    pos, flags = push_args(args)
+    if not flags <= PLAIN_PUSH_FLAGS or [a for a in args if not a.startswith("-")] != pos:
+        return None
+    if git_out(path, "config", "--type=bool", "--get", "push.followTags") == "true":
+        return None  # タグも一緒に送られる（確かめ役の指摘）
+    urls = push_urls(sh, c)
+    matches = [PERSONAL_URL.fullmatch(u) for u, _ in urls or []]
+    if not matches or not all(matches) or len({m.group(1) for m in matches}) != 1:
+        return None
+    current = git_out(path, "branch", "--show-current")
+    remote, specs = (pos[0] if pos else None), pos[1:]
+    if not specs:
+        # refspec がないときに送るものは、git の設定で変わる。今のブランチだけを送る設定のときだけ見る（レビュー R9）
+        name = remote or (current and git_out(path, "config", f"branch.{current}.pushRemote")) or git_out(
+            path, "config", "remote.pushDefault") or (current and git_out(path, "config", f"branch.{current}.remote")) or "origin"
+        if (git_out(path, "config", "--get", "push.default") not in (None, "simple", "current", "upstream")
+                or git_out(path, "config", "--get-all", f"remote.{name}.push") is not None
+                or git_out(path, "config", "--get", f"remote.{name}.mirror") is not None):
+            return None
+        up_remote = current and git_out(path, "config", f"branch.{current}.remote")
+        merge = current and git_out(path, "config", f"branch.{current}.merge")
+        if not up_remote or up_remote == "." or not merge or re.sub("^refs/heads/", "", merge) != current:
+            return None
+        remote, specs = remote or up_remote, [current]
+    ranges = []
+    for spec in specs:
+        if spec.startswith("+") or "$" in spec:
+            return None
+        if ":" in spec and spec.partition(":")[2] in ("HEAD", "refs/heads/HEAD"):
+            return None  # 送り先の HEAD は、HEAD という名前のブランチを作る（今のブランチに読み替えるのは送り元だけ）
+        src, dst = (re.sub("^refs/heads/", "", p) for p in spec.partition(":")[::2])
+        if src.startswith("refs/") or dst.startswith("refs/"):
+            return None  # refs/tags/ などへ送る形（タグを作る）や、書き方の決まらない形は、今までどおり聞く
+        src = current if src == "HEAD" else src
+        dst = re.sub("^refs/heads/", "", dst or src)
+        dst = current if dst == "HEAD" else dst
+        r = src and dst and remote and push_range(path, remote, src, dst)
+        if not r:
+            return None
+        ranges.append(r + (dst,))
+    return matches[0].group(1), path, ranges
+
+
+def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
+    """個人のリポジトリへのふつうの push だけのコマンドなら、送るコミットを調べて ("allow", 説明) か ("ask", 見つかったもの)。
+    そうでなければ None（今までどおり explain_push で聞く）。"""
+    sh = parse(cmd, cwd)
+    if not sh or sh.opaque or sh.funcs or sh.tainted or sh.reads or not sh.written <= {"/dev/null"}:
+        return None
+    pushes = [c for c in sh.cmds if c.name == "git" and git_parts(c)[1] == "push"]
+    infos = [personal_push(sh, c) for c in pushes]
+    if not pushes or not all(infos):
+        return None
+    roots = {repo_root(i[1]) for i in infos}
+    root = roots.pop() if len(roots) == 1 else None
+    # 同じコマンドでコミットを作ると、作る前の今は中身を調べられないので、一緒に打つものはコミットを作らないものだけ
+    if not root or not all(c in pushes or (safe_companion(sh, c, root) and not (c.name == "git" and git_parts(c)[1] in MAKES_COMMITS))
+                           for c in sh.cmds):
+        return None
+    infos_meta = {name: repo_info(name) for name, _, _ in infos}
+    if any(owner not in (None, OWNER) for owner, _ in infos_meta.values()):
+        return None  # 持ち主が変わった（Organization に移した）リポジトリは、今までどおり聞く
+    patterns, found = scan_patterns(), []
+    for name, path, ranges in infos:
+        private = infos_meta[name][1]
+        if not private and patterns is None:
+            found.append(f"漏らしたくない言葉のリスト（{SCAN_LIST}）を読めない")
+        for base, src, _ in ranges:
+            found += scan_push(path, base, src, None if private else patterns, binaries=not private)
+    notes = []  # 漏れのほかに、push で起きること（デプロイなど）
+    for name, path, ranges in infos:
+        if infos_meta[name][0] is None:
+            # push は osxkeychain のトークンで動くので、gh だけが失敗することがある。持ち主（Organization に移したか）と
+            # fork かどうかが分からないので聞く（ユーザーが決めた。2026-12-11）
+            notes.append(f"gh で {name} の持ち主・fork かどうかを調べられない（gh のログイン切れ・通信の失敗など）")
+        if name in push_ask_list():
+            notes.append(f"いつも聞くと決めたリポジトリ（{PUSH_ASK_LIST}）")
+        parent = fork_parent(name)
+        for _, src, dst in ranges:
+            if parent and fork_open_pr(parent, dst) is not False:
+                notes.append(f"fork の {dst} から親（{parent}）に開いている PR があるか、分からない（push すると相手に通知が飛ぶ）")
+            wf = deploy_workflow(path, src, dst)
+            if wf:
+                notes.append(f"{dst} への push で、デプロイのワークフロー（{wf}）が動く")
+    names = "・".join(sorted({i[0] for i in infos}))
+    if found or notes:
+        msg = [f"{names} へ送るコミットに、次のものが入っているかもしれない：{'・'.join(dict.fromkeys(found))}" if found else "",
+               "・".join(dict.fromkeys(notes))]
+        return "ask", "。".join(m for m in msg if m) + "。中身を見て判断する"
+    return "allow", f"個人のリポジトリ（{names}）へのふつうの push。送るコミットに秘密の値・個人情報は見つからなかった"
 
 
 CURRENT = re.compile(r"\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\s*\)")
@@ -1302,7 +1761,13 @@ def explain_push(cmd: str, cwd: str, skip_temp: bool = False) -> str | None:
             if "$" in spec:
                 parts.append(f"{repo} を {remote} へ push する（どのブランチか読み取れない：{spec}）{plus}{note}")
                 continue
-            src, _, dst = spec.partition(":")
+            src, colon, dst = spec.partition(":")
+            if colon and dst in ("HEAD", "refs/heads/HEAD") and src:
+                # 送り先の HEAD は今のブランチに読み替えられず、HEAD という名前のブランチを作る（PR #21 の review-fix の追加 2）
+                src = current if src == "HEAD" else re.sub("^refs/heads/", "", src)
+                parts.append(f"{repo} の {src} を、{remote} の HEAD という名前のブランチへ push する（今のブランチではない。"
+                             f"新しく作ると、ほかの git から HEAD と見分けにくくなる）{plus}{note}")
+                continue
             dst = re.sub("^refs/heads/", "", dst or src)
             src = current if src == "HEAD" else src
             dst = current if dst == "HEAD" else dst
@@ -1644,9 +2109,16 @@ def judge(d: dict) -> tuple[str, str, str] | None:
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
-        asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd)),
+        r = allow_trusted(cmd, cwd)
+        if r:
+            return "allow", r, "trusted-push"  # 調べずに許すと決めたリポジトリを、先に見る（レビュー R10）
+        pp = judge_personal_push(cmd, cwd)
+        if pp and pp[0] == "allow":
+            return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
+        asks += [("scan", pp[1])] if pp else []
         asks = asks or [(k, r) for k, r in (("opaque", explain_opaque(cmd, cwd)),) if r]
         if asks:
             kind = "+".join(k for k, _ in asks)
