@@ -1397,16 +1397,36 @@ def scan_patterns(path: str = SCAN_LIST) -> list | None:
 
 
 @functools.lru_cache(maxsize=None)
-def repo_info(name: str) -> tuple[str | None, bool | None]:
-    """GitHub のリポジトリの (持ち主, 非公開か)。分からなければ None（公開として扱う）。
-    移したリポジトリは、古い URL でも移った先の値が返るので、持ち主で見分ける（レビュー R5）。"""
+def repo_meta(name: str) -> tuple[str | None, bool | None, str | None]:
+    """GitHub のリポジトリの (持ち主, 非公開か, fork なら親の owner/名前)。分からないものは None。"""
     try:
-        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", "[.owner.login, .private] | @tsv"],
+        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", '[.owner.login, .private, (.parent.full_name // "")] | @tsv'],
                            capture_output=True, text=True, timeout=8)
     except (OSError, subprocess.TimeoutExpired):
-        return None, None
-    owner, _, private = r.stdout.strip().partition("\t") if r.returncode == 0 else ("", "", "")
-    return owner or None, {"true": True, "false": False}.get(private)
+        return None, None, None
+    owner, private, parent = (r.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3] if r.returncode == 0 else ("", "", "")
+    return owner or None, {"true": True, "false": False}.get(private), parent or None
+
+
+def repo_info(name: str) -> tuple[str | None, bool | None]:
+    """(持ち主, 非公開か)。分からなければ None（公開として扱う）。
+    移したリポジトリは、古い URL でも移った先の値が返るので、持ち主で見分ける（レビュー R5）。"""
+    return repo_meta(name)[:2]
+
+
+def fork_parent(name: str) -> str | None:
+    return repo_meta(name)[2]
+
+
+def fork_open_pr(parent: str, branch: str) -> bool | None:
+    """fork の branch から、親（parent）に開いている PR があるか。分からなければ None（レビュー R15）。"""
+    jq = f'[.[] | select(.headRefName == {json.dumps(branch)} and .headRepositoryOwner.login == "{OWNER}")] | length'
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--repo", parent, "--author", OWNER, "--state", "open",
+                            "--json", "headRefName,headRepositoryOwner", "--jq", jq], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(r.stdout.strip()) > 0 if r.returncode == 0 and r.stdout.strip().isdigit() else None
 
 
 def push_range(path: str, remote: str, src: str, dst: str) -> tuple[str, str] | None:
@@ -1577,7 +1597,10 @@ def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
     for name, path, ranges in infos:
         if name in push_ask_list():
             notes.append(f"いつも聞くと決めたリポジトリ（{PUSH_ASK_LIST}）")
+        parent = fork_parent(name)
         for _, src, dst in ranges:
+            if parent and fork_open_pr(parent, dst) is not False:
+                notes.append(f"fork の {dst} から親（{parent}）に開いている PR があるか、分からない（push すると相手に通知が飛ぶ）")
             wf = deploy_workflow(path, src, dst)
             if wf:
                 notes.append(f"{dst} への push で、デプロイのワークフロー（{wf}）が動く")

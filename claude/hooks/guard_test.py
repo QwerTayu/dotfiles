@@ -408,12 +408,13 @@ class PersonalPush(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("config", "branch.main.remote", "origin")
         self.git("config", "branch.main.merge", "refs/heads/main")
-        self.saved = guard.scan_patterns, guard.repo_info
+        self.saved = guard.scan_patterns, guard.repo_info, guard.fork_parent
         guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"/Users/[A-Za-z]", 2))]
         guard.repo_info = lambda name: (guard.OWNER, False)
+        guard.fork_parent = lambda name: None
 
     def tearDown(self):
-        guard.scan_patterns, guard.repo_info = self.saved
+        guard.scan_patterns, guard.repo_info, guard.fork_parent = self.saved
 
     def commit(self, name, text, msg):
         Path(self.r, name).write_text(text)
@@ -622,6 +623,18 @@ class PersonalPush(unittest.TestCase):
             self.assertEqual(self.judge("git push")[0], "ask")
         finally:
             guard.push_ask_list = saved
+
+    def test_fork_open_pr_asks(self):
+        # レビュー R15：fork のブランチから親に PR を開いていると、push で相手に通知が飛ぶ
+        saved = getattr(guard, "fork_parent", None), getattr(guard, "fork_open_pr", None)
+        guard.fork_parent = lambda name: "upstream/sample"
+        self.commit("b.txt", "hello\n", "add b")
+        try:
+            for has, want in ((True, "ask"), (None, "ask"), (False, "allow")):
+                guard.fork_open_pr = lambda parent, branch, has=has: has
+                self.assertEqual(self.judge("git push")[0], want, has)
+        finally:
+            guard.fork_parent, guard.fork_open_pr = saved
 
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
