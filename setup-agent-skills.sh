@@ -43,7 +43,12 @@ if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
       echo "skill: $name (skip: skillspector がない。brew bundle で入れてから実行し直す)"
       continue
     fi
-    gh skill install "$repo" "$path" --dir "$tmp" ${pin:+--pin "$pin"} </dev/null
+    # 1 行が失敗しても（リポジトリがない・rate limit など）、残りの行と自作の skill を続ける
+    if ! gh skill install "$repo" "$path" --dir "$tmp" ${pin:+--pin "$pin"} </dev/null; then
+      echo "skill: $name (入れられなかった: gh skill install が失敗した。上のエラーを見る)"
+      rm -rf "${tmp:?}/$name"
+      continue
+    fi
     status=0
     skillspector scan "$tmp/$name" --no-llm </dev/null || status=$?
     case " ${SKILL_SCAN_ALLOW:-} " in *" $name "*) allow=1 ;; *) allow=0 ;; esac

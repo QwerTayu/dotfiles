@@ -56,4 +56,8 @@ installed one && ! installed two && installed three && [[ "$out" == *'SKILL_SCAN
 run SCAN_BAD=two SKILL_SCAN_ALLOW=two
 installed two; check "SKILL_SCAN_ALLOW で入る" $?
 
+# 1 行の gh skill install が失敗しても（リポジトリがない・rate limit）、残りの行を続ける
+run FAIL_REPO=b/two
+installed one && ! installed two && installed three && [[ "$out" == *"two (入れられなかった"* ]]; check "gh が失敗しても残りを続ける" $?
+
 [ "$failures" -eq 0 ] && echo "全部通った" || { echo "$failures 件失敗"; exit 1; }
