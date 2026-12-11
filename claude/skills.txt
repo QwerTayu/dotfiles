@@ -8,3 +8,4 @@ nanaism/yomiyasu skills/yomiyasu v2.1.3
 anthropics/skills skills/frontend-design 41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f
 caru-ini/stack-diagram skills/stack-diagram v0.4.0
 Nutlope/hallmark skills/hallmark 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
+lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar 439b98af08b04400f8fd8a8dd19cd773c0c96532
