@@ -524,6 +524,17 @@ class PersonalPush(unittest.TestCase):
         self.git("merge", "-q", "--no-edit", "origin/main")
         self.assertEqual(self.judge("git push")[0], "allow")
 
+    def test_push_remote_config_asks(self):
+        # 確かめ役の指摘：git push の送り先は remote.pushDefault や branch.<名前>.pushRemote でも変わる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("remote", "add", "gh", "git@github.com:QwerTayu/sample.git")
+        self.git("config", "remote.gh.push", "refs/heads/*:refs/heads/*")
+        self.git("config", "remote.pushDefault", "gh")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+        self.git("config", "--unset", "remote.pushDefault")
+        self.git("config", "branch.main.pushRemote", "gh")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")

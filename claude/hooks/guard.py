@@ -1432,7 +1432,8 @@ def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
     remote, specs = (pos[0] if pos else None), pos[1:]
     if not specs:
         # refspec がないときに送るものは、git の設定で変わる。今のブランチだけを送る設定のときだけ見る（レビュー R9）
-        name = remote or (current and git_out(path, "config", f"branch.{current}.remote")) or "origin"
+        name = remote or (current and git_out(path, "config", f"branch.{current}.pushRemote")) or git_out(
+            path, "config", "remote.pushDefault") or (current and git_out(path, "config", f"branch.{current}.remote")) or "origin"
         if (git_out(path, "config", "--get", "push.default") not in (None, "simple", "current", "upstream")
                 or git_out(path, "config", "--get-all", f"remote.{name}.push") is not None
                 or git_out(path, "config", "--get", f"remote.{name}.mirror") is not None):
