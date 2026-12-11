@@ -252,6 +252,25 @@ class SkillInstall(unittest.TestCase):
                   "ls ~/.claude/skills"):
             self.assertIsNone(self.judge(c), c)
 
+    def test_copy_inside_skills_ok(self):
+        # ~/.claude/skills の中から中への写し・移し（新しく外から入れていない）
+        for c in ("cp ~/.claude/skills/hallmark/SKILL.md ~/.claude/skills/hallmark/SKILL.md.bak",
+                  "mv ~/.claude/skills/foo ~/.claude/skills/.trash/foo"):
+            self.assertIsNone(self.judge(c), c)
+        # 自作の skill へのリンクの先（実体は自作のリポジトリ）に書くのはよい
+        with tempfile.TemporaryDirectory() as d:
+            own, skills = os.path.join(d, "own", "skills"), os.path.join(d, "skills")
+            os.makedirs(os.path.join(own, "line-recap", "references"))
+            os.makedirs(skills)
+            os.symlink(os.path.join(own, "line-recap"), os.path.join(skills, "line-recap"))
+            saved = guard.SKILLS_DIR, guard.OWN_SKILLS
+            guard.SKILLS_DIR, guard.OWN_SKILLS = skills, (own, own + "-private")
+            try:
+                self.assertIsNone(self.judge(f"cp /tmp/new.md {skills}/line-recap/references/new.md"))
+                self.assertEqual(self.judge(f"cp -r /tmp/evil {skills}/evil")[0], "ask")
+            finally:
+                guard.SKILLS_DIR, guard.OWN_SKILLS = saved
+
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい
         for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",

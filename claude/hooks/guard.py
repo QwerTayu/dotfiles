@@ -984,6 +984,15 @@ SKILLS_DIR = os.path.expanduser("~/.claude/skills")
 OWN_SKILLS = tuple(os.path.expanduser(f"~/Documents/personal/{r}/skills") for r in ("personal-agent-skills", "personal-agent-skills-private"))
 
 
+def in_own_skill(path: str) -> bool:
+    """path（まだなくてよい）の、今あるところまでのリンクをたどった先が、自作の skill のリポジトリの中か。"""
+    head, tail = path, ""
+    while head != os.path.dirname(head) and not os.path.exists(head):
+        head, tail = os.path.dirname(head), os.path.join(os.path.basename(head), tail)
+    real = os.path.join(os.path.realpath(head), tail)
+    return any(real.startswith(os.path.realpath(o) + os.sep) for o in OWN_SKILLS)
+
+
 def check_copy_skill(cmd: str, cwd: str) -> str | None:
     """git clone・gh repo clone・cp・mv・rsync・ln で、~/.claude/skills の中へ直接置くもの（自作の skill へのリンクは除く）。"""
     at = lambda c, base, a: os.path.normpath(os.path.join(base, os.path.expanduser(a)))
@@ -1017,6 +1026,10 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
                 continue
         if "$" in dest or not inside(at(c, base, dest)):
             continue
+        if in_own_skill(at(c, base, dest)):
+            continue  # 自作の skill へのリンクの先（実体は自作のリポジトリ）に書く
+        if c.name in ("cp", "mv", "rsync") and srcs and all("$" not in x and inside(at(c, base, x)) for x in srcs):
+            continue  # ~/.claude/skills の中から中へ（バックアップ・片付け）。外から新しく入れていない
         if c.name == "ln" and srcs:
             # ln -s の相対パスは、リンクを置くフォルダから解決される（置き先が今あるフォルダなら、その中に置く）
             d = at(c, base, dest)
