@@ -24,9 +24,14 @@ if command -v hc >/dev/null 2>&1; then
 fi
 
 # 他人の skill: claude/skills.txt の各行を gh skill install で入れる
-# 非対話の既定は --scope project / --agent github-copilot なので、必ず両方を指定する
+# 入れる前に、一時フォルダに入れて SkillSpector（skillspector scan --no-llm）で調べる。
+# 点数が 50 を超えたら（終了コード 1）・調べられなかったら（2）入れない。中身を読んで入れてよいと決めたら、
+# SKILL_SCAN_ALLOW="<名前> ..." を付けて実行し直す（2026-12-11）
+# --dir で入れたものは、--agent claude-code --scope user で入れたものと中身が同じ（frontmatter の metadata も同じ）
 list="$DOTFILES/claude/skills.txt"
 if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
   while read -r repo path pin _; do
     case "$repo" in ''|'#'*) continue ;; esac
     name="$(basename "$path")"
@@ -34,8 +39,21 @@ if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
       echo "skill: $name (already installed)"
       continue
     fi
-    gh skill install "$repo" "$path" --agent claude-code --scope user ${pin:+--pin "$pin"}
-    echo "skill: $name ($repo)"
+    if ! command -v skillspector >/dev/null 2>&1; then
+      echo "skill: $name (skip: skillspector がない。brew bundle で入れてから実行し直す)"
+      continue
+    fi
+    gh skill install "$repo" "$path" --dir "$tmp" ${pin:+--pin "$pin"} </dev/null
+    status=0
+    skillspector scan "$tmp/$name" --no-llm </dev/null || status=$?
+    case " ${SKILL_SCAN_ALLOW:-} " in *" $name "*) allow=1 ;; *) allow=0 ;; esac
+    if [ "$status" -ne 0 ] && [ "$allow" -ne 1 ]; then
+      echo "skill: $name (入れなかった: skillspector の終了コード $status。上の指摘を読み、入れるなら SKILL_SCAN_ALLOW=\"$name\" を付けて実行し直す)"
+      rm -rf "${tmp:?}/$name"
+      continue
+    fi
+    mv "$tmp/$name" "$SKILLS/$name"
+    echo "skill: $name ($repo、skillspector の終了コード $status)"
   done < "$list"
 fi
 
