@@ -660,9 +660,9 @@ class Shell:
             pos = positional(args, "b", ("--initial-branch", "--template", "--separate-git-dir", "--object-format"))
             r.created.add(at(pos[0]) if pos else path)
         elif sub == "clone":
-            pos = positional(args, "bocuj", ("--branch", "--origin", "--depth", "--config", "--reference", "--template", "--jobs", "--filter"))
+            pos = clone_positional(args)
             if pos:
-                d = at(pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/"))))
+                d = at(clone_dest(pos))
                 r.created.add(d)
                 r.remotes.append((d, "origin", at(pos[0]) if is_local(pos[0]) else pos[0]))
             r.tainted = r.tainted or "-o" in args or "--origin" in args or "-c" in args or "--config" in args
@@ -699,6 +699,22 @@ def parse(cmd: str, cwd: str) -> Shell | None:
 def commands(cmd: str, cwd: str, *names: str) -> list[Cmd]:
     sh = parse(cmd, cwd)
     return [c for c in (sh.cmds if sh else []) if not names or c.name in names]
+
+
+# git clone の、値を取るオプション（git_effects と check_copy_skill で使う。git 2.54 の help）
+CLONE_VALUES = ("--branch", "--origin", "--depth", "--config", "--reference", "--reference-if-able", "--template",
+                "--separate-git-dir", "--jobs", "--filter", "--upload-pack", "--shallow-since", "--shallow-exclude",
+                "--bundle-uri", "--server-option", "--revision", "--ref-format")
+
+
+def clone_positional(args: list[str]) -> list[str]:
+    """git clone の位置引数（リポジトリ、置き先）。"""
+    return positional(args, "bocuj", CLONE_VALUES)
+
+
+def clone_dest(pos: list[str]) -> str:
+    """git clone の置き先。書かなければ、リポジトリの名前から .git を外したもの。"""
+    return pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/")))
 
 
 def git_parts(c: Cmd) -> tuple[str, str, list[str], list[str]]:
@@ -976,11 +992,10 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
             base, sub, args, _ = git_parts(c)
             if sub != "clone":
                 continue
-            pos = positional(args, "obcju", ("--branch", "--origin", "--depth", "--reference", "--config", "--template",
-                                             "--separate-git-dir", "--jobs", "--filter", "--upload-pack", "--shallow-since"))
+            pos = clone_positional(args)
             if not pos:
                 continue
-            dest = pos[1] if len(pos) > 1 else os.path.basename(pos[0].rstrip("/")).removesuffix(".git")
+            dest = clone_dest(pos)
             srcs = []
         else:
             base, args = c.cwd, c.words[1:]

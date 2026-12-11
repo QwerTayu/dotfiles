@@ -232,7 +232,8 @@ class SkillInstall(unittest.TestCase):
     def test_copy_into_skills(self):
         # skills.txt を通らずに、~/.claude/skills へ直接置く形
         for c in ("git clone https://github.com/o/r ~/.claude/skills/r", "cd ~/.claude/skills && git clone https://github.com/o/r",
-                  "git -C ~/.claude/skills clone https://github.com/o/r.git", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
+                  "git -C ~/.claude/skills clone https://github.com/o/r.git",
+                  "git clone --shallow-exclude v1 https://github.com/o/r ~/.claude/skills/r", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
                   "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
                   "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo"):
             r = self.judge(c)
