@@ -431,6 +431,18 @@ class PersonalPush(unittest.TestCase):
         self.git("remote", "set-url", "origin", "https://github.com/nutfes/sample.git")  # Organization はどのブランチでも聞く
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_merge_lines_scanned(self):
+        # レビュー R2：衝突を直すときなどに、マージのコミットの中だけで足した行も調べる
+        self.git("switch", "-q", "-c", "side")
+        self.commit("s.txt", "side\n", "side")
+        self.git("switch", "-q", "main")
+        self.commit("m.txt", "main\n", "main")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "side")
+        Path(self.r, "evil.txt").write_text("see /Users/someone/x\n")
+        self.git("add", "evil.txt")
+        self.git("commit", "-qm", "merge side")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
