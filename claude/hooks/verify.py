@@ -7,7 +7,11 @@ pstack の Prove It Works（完了と言う前に実物で確かめる）にな�
 見分け方（大まかでよい。差し戻しは 1 回だけなので、外れても 1 往復で済む）：
 - 最後の返事に「直りました・動きました・反映されました」などの完了の言葉がある。
 - このターンでファイルを書き換え（Edit・Write など）、そのあとに確かめる呼び出し（Bash・Read・MCP など）が 1 つもない。
-- 返事に「確かめていない・未確認・推測」とラベルがあれば、差し戻さない。
+- 返事に「確かめていない・推測」とラベルがあれば、この形では差し戻さない（下の形で見る）。
+
+もう 1 つの形（2026-12-11 にユーザーが追加）：「確かめていません」「試していません」と書いて終えるのも 1 回差し戻す。
+確かめられるものは確かめてから報告する。確かめると戻せない操作になる（本番の DB を触るなど）、ユーザーの端末・権限が要る、
+といった理由が書いてあれば差し戻さない。
 """
 
 from __future__ import annotations
@@ -21,6 +25,9 @@ CHANGE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 CLAIM = re.compile(r"(?:直り|動き|反映され|解消し|解消され|通り|成功し|開き|表示され)ました"
                    r"|直った|動いた|動いています|動くようになり|反映されています|問題なく動|正しく動")
 LABEL = re.compile(r"確かめていない|確かめていません|未確認|推測|試していない|試していません")
+UNVERIFIED = re.compile(r"確かめていません|確かめていない|確かめられていません|未確認|試していません|試していない|動かしていません")
+EXCUSE = re.compile(r"不可逆|戻せない|本番|課金|料金|ユーザーの(?:操作|端末|画面|権限|手元)|あなたの(?:操作|端末|画面|権限|手元)"
+                    r"|権限がない|権限が要る|ログインが要る|手元にない|実機")
 
 
 def is_prompt(e: dict) -> bool:
@@ -46,6 +53,11 @@ def judge(turn: list[dict], last_message: str | None = None) -> str | None:
     steps = [b for e in turn for b in blocks(e) if b.get("type") in ("text", "tool_use")]
     last_tool = max((i for i, b in enumerate(steps) if b["type"] == "tool_use"), default=-1)
     text = last_message if last_message is not None else "".join(b.get("text", "") for b in steps[last_tool + 1:] if b["type"] == "text")
+    u = UNVERIFIED.search(text)
+    if u and not EXCUSE.search(text):
+        return (f"返事に「{u.group(0)}」とある。確かめられるものは、確かめてから報告する。"
+                "確かめると戻せない操作になる（本番の DB を触るなど）、ユーザーの端末・権限が要るときだけ、"
+                "その理由を書いてユーザーに聞く（preferences.md「自律と質」）。")
     m = CLAIM.search(text)
     if not m or LABEL.search(text):
         return None

@@ -49,7 +49,17 @@ class Judge(unittest.TestCase):
         self.assertIsNotNone(verify.judge(turn(tool("Bash"), result(), tool("Write"), result(), say("反映されました。"))))
 
     def test_labeled(self):
-        self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（確かめていない。推測）。"))))
+        self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("直りました（推測）。"))))
+
+    def test_unverified_without_reason(self):
+        # 2026-12-11 にユーザーが挙げた形：「Mac に入っているかまでは確かめていません」で終える
+        r = verify.judge(turn(say("設定を書きました。Mac に入っているかまでは確かめていません。")))
+        self.assertIn("確かめてから報告する", r)
+        self.assertIsNotNone(verify.judge(turn(tool("Edit"), result(), say("直りました（確かめていない）。"))))
+
+    def test_unverified_with_reason(self):
+        self.assertIsNone(verify.judge(turn(say("本番の DB を触ることになるので、確かめていません。触ってよいか教えてください。"))))
+        self.assertIsNone(verify.judge(turn(say("iPhone の実機が要るので、確かめていません。"))))
 
     def test_no_claim(self):
         self.assertIsNone(verify.judge(turn(tool("Edit"), result(), say("書き換えました。"))))
