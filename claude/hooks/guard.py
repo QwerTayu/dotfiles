@@ -1368,13 +1368,16 @@ def scan_patterns(path: str = SCAN_LIST) -> list | None:
 
 
 @functools.lru_cache(maxsize=None)
-def repo_private(name: str) -> bool | None:
-    """GitHub のリポジトリが非公開か。分からなければ None（公開として扱う）。"""
+def repo_info(name: str) -> tuple[str | None, bool | None]:
+    """GitHub のリポジトリの (持ち主, 非公開か)。分からなければ None（公開として扱う）。
+    移したリポジトリは、古い URL でも移った先の値が返るので、持ち主で見分ける（レビュー R5）。"""
     try:
-        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", ".private"], capture_output=True, text=True, timeout=8)
+        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{name}", "--jq", "[.owner.login, .private] | @tsv"],
+                           capture_output=True, text=True, timeout=8)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return {"true": True, "false": False}.get(r.stdout.strip()) if r.returncode == 0 else None
+        return None, None
+    owner, _, private = r.stdout.strip().partition("\t") if r.returncode == 0 else ("", "", "")
+    return owner or None, {"true": True, "false": False}.get(private)
 
 
 def push_range(path: str, remote: str, src: str, dst: str) -> tuple[str, str] | None:
@@ -1463,9 +1466,12 @@ def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
     if not root or not all(c in pushes or (safe_companion(sh, c, root) and not (c.name == "git" and git_parts(c)[1] in MAKES_COMMITS))
                            for c in sh.cmds):
         return None
+    infos_meta = {name: repo_info(name) for name, _, _ in infos}
+    if any(owner not in (None, OWNER) for owner, _ in infos_meta.values()):
+        return None  # 持ち主が変わった（Organization に移した）リポジトリは、今までどおり聞く
     patterns, found = scan_patterns(), []
     for name, path, ranges in infos:
-        private = repo_private(name)
+        private = infos_meta[name][1]
         if not private and patterns is None:
             found.append(f"漏らしたくない言葉のリスト（{SCAN_LIST}）を読めない")
         for base, src in ranges:

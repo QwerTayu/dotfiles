@@ -389,12 +389,12 @@ class PersonalPush(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("config", "branch.main.remote", "origin")
         self.git("config", "branch.main.merge", "refs/heads/main")
-        self.saved = guard.scan_patterns, guard.repo_private
+        self.saved = guard.scan_patterns, guard.repo_info
         guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"/Users/[A-Za-z]", 2))]
-        guard.repo_private = lambda name: False
+        guard.repo_info = lambda name: (guard.OWNER, False)
 
     def tearDown(self):
-        guard.scan_patterns, guard.repo_private = self.saved
+        guard.scan_patterns, guard.repo_info = self.saved
 
     def commit(self, name, text, msg):
         Path(self.r, name).write_text(text)
@@ -433,7 +433,7 @@ class PersonalPush(unittest.TestCase):
         self.assertEqual(self.judge("git push")[0], "allow")
 
     def test_private_repo_skips_personal_list(self):
-        guard.repo_private = lambda name: True
+        guard.repo_info = lambda name: (guard.OWNER, True)
         self.commit("b.txt", "see /Users/someone/x\n", "add b")
         self.assertEqual(self.judge("git push")[0], "allow")
 
@@ -464,6 +464,12 @@ class PersonalPush(unittest.TestCase):
         for cmd in ("git push origin main:refs/tags/v9", "git push origin HEAD:refs/tags/release",
                     "git push origin main:refs/notes/x", "git push origin refs/heads/main:refs/heads/main"):
             self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_transferred_repo_asks(self):
+        # レビュー R5：古い QwerTayu/<名前> の URL でも、GitHub は移った先へ転送する。持ち主が違えば聞く
+        guard.repo_info = lambda name: ("someorg", False)
+        self.commit("b.txt", "hello\n", "add b")
+        self.assertNotEqual(self.judge("git push")[0], "allow")
 
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
