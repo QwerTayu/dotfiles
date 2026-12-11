@@ -980,7 +980,8 @@ def check_gh_skill_update(cmd: str, cwd: str) -> str | None:
 
 
 SKILLS_DIR = os.path.expanduser("~/.claude/skills")
-OWN_SKILLS = os.path.expanduser("~/Documents/personal/personal-agent-skills/skills")  # 自作の skill（setup-agent-skills.sh がリンクする）
+# 自作の skill。公開のものは setup-agent-skills.sh が、非公開のものはそのリポジトリの CLAUDE.md の手順で手でリンクする
+OWN_SKILLS = tuple(os.path.expanduser(f"~/Documents/personal/{r}/skills") for r in ("personal-agent-skills", "personal-agent-skills-private"))
 
 
 def check_copy_skill(cmd: str, cwd: str) -> str | None:
@@ -1014,10 +1015,11 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
                 continue
         if "$" in dest or not inside(at(c, base, dest)):
             continue
-        if c.name == "ln" and srcs and all(at(c, base, s).startswith(OWN_SKILLS + os.sep) for s in srcs):
+        if c.name == "ln" and srcs and all(at(c, base, s).startswith(tuple(o + os.sep for o in OWN_SKILLS)) for s in srcs):
             continue  # 自作の skill へのリンク
         return (f"~/.claude/skills に直接置かない（{c.name}）。他人の skill なら、{SKILL_ROUTE}。"
-                f"自作の skill なら、{OWN_SKILLS} に置いて ./setup-agent-skills.sh でリンクする。")
+                f"自作の skill なら、{OWN_SKILLS[0]} に置いて ./setup-agent-skills.sh でリンクする"
+                f"（非公開のものは {OWN_SKILLS[1]} に置き、ln -s でリンクする）。")
     return None
 
 

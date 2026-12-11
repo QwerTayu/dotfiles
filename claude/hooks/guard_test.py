@@ -242,6 +242,9 @@ class SkillInstall(unittest.TestCase):
             self.assertIn("setup-agent-skills.sh", r[1], c)
         for c in ("git clone https://github.com/o/r /tmp/r", "gh repo clone o/r /tmp/r", "gh repo view o/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
                   "ln -sfn ~/Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/foo",
+                  # 非公開の自作 skill（そのリポジトリの CLAUDE.md の手順で、手でリンクする）
+                  "ln -sfn ~/Documents/personal/personal-agent-skills-private/skills/dream ~/.claude/skills/dream",
+                  'cd ~/Documents/personal/personal-agent-skills-private && ln -s "$PWD/skills/dream" ~/.claude/skills/dream',
                   "ls ~/.claude/skills"):
             self.assertIsNone(self.judge(c), c)
 

@@ -496,6 +496,9 @@ git push
        `SKILL.md` がないフォルダは飛ばす。
     リンクなので、リポジトリで編集すればすぐ反映される（`gh skill` のコピーではなくリンクにしている理由）。
     skill を足したら `./setup-agent-skills.sh` を実行し直す。
+  - 非公開の自作 skill: `~/Documents/personal/personal-agent-skills-private` に置く。`setup-agent-skills.sh` は扱わないので、
+    そのリポジトリの `CLAUDE.md` のとおり、`ln -s` で `~/.claude/skills/` へ手でリンクを張る。
+    `guard.py` の `check_copy_skill` は、この 2 つのリポジトリの skill へのリンクは聞かない。
 - 認証情報（SSH鍵、トークンなど）はコミットしない。
 - Raycast の 1Password 拡張は入れない（Raycast と 1Password CLI を連携しない）。
   CLI 連携は一度許可すると、しばらく Raycast のプロセスから `op` で vault を読めるため、
