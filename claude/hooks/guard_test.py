@@ -462,7 +462,7 @@ class PersonalPush(unittest.TestCase):
         # レビュー R3：main:refs/tags/v9 のように、送り先にタグを書くと GitHub にタグができる
         self.commit("b.txt", "hello\n", "add b")
         for cmd in ("git push origin main:refs/tags/v9", "git push origin HEAD:refs/tags/release",
-                    "git push origin main:refs/notes/x", "git push origin refs/heads/main:refs/heads/main"):
+                    "git push origin main:refs/notes/x"):
             self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
 
     def test_transferred_repo_asks(self):
@@ -542,6 +542,12 @@ class PersonalPush(unittest.TestCase):
         self.git("config", "push.followTags", "true")
         for cmd in ("git push", "git push origin main"):
             self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
+    def test_heads_refspec_allowed(self):
+        # 確かめ役の参考：refs/heads/ を書いただけのふつうの push まで聞いていた
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin refs/heads/main:refs/heads/main", "git push origin HEAD:refs/heads/main"):
+            self.assertEqual(self.judge(cmd)[0], "allow", cmd)
 
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
