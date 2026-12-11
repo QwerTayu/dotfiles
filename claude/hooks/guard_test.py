@@ -387,6 +387,44 @@ class Rm(unittest.TestCase):
         finally:
             guard.in_temp = orig
 
+    def test_session_made_edit_first_and_parents(self):
+        # 4 回目の確かめ役の指摘：上書きした・書き換えたあとに追記したファイルは作ったとみなさない。mkdir -p の親と、
+        # 値を取るオプション付きの git clone の行き先は、作ったとみなす
+        import json, subprocess, time, datetime
+        r = tempfile.mkdtemp()
+        subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+        old = Path(r, "presession.log")
+        old.write_text("x")
+        time.sleep(1.1)
+        start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        time.sleep(0.1)
+        j = lambda p: os.path.join(r, p)
+        Path(r, "add_created_at.sql").write_text("new")  # セッション中にできたが、Claude は Write で上書きしただけ
+        subprocess.run(["sed", "-i", "", "s/x/y/", str(old)], check=True)  # Edit と同じく、作られた時刻が新しくなる
+        with open(old, "a") as f:
+            f.write("more")
+        os.makedirs(j("parentdir/sub/leaf"))
+        os.makedirs(j("samplerepo"))
+        uses, n = [], [0]
+
+        def use(name, inp, result="ok"):
+            n[0] += 1
+            uses.append({"type": "assistant", "cwd": r, "message": {"content": [{"type": "tool_use", "id": f"t{n[0]}", "name": name, "input": inp}]}})
+            uses.append({"type": "user", "cwd": r, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n[0]}", "content": result}]}})
+
+        use("Write", {"file_path": j("add_created_at.sql")}, f"The file {j('add_created_at.sql')} has been updated successfully.")
+        use("Edit", {"file_path": str(old)})
+        use("Bash", {"command": "echo more >> presession.log"})
+        use("Bash", {"command": "mkdir -p parentdir/sub/leaf"})
+        use("Bash", {"command": "git clone --depth 1 https://github.com/example/samplerepo"})
+        t = Path(tempfile.mkdtemp(), "t.jsonl")
+        t.write_text("\n".join(json.dumps(e) for e in [{"type": "user", "timestamp": start, "message": {"content": "x"}}] + uses))
+        made = guard.SessionMade(str(t), "zz")
+        self.assertFalse(made(j("add_created_at.sql")))
+        self.assertFalse(made(str(old)))
+        self.assertTrue(made(j("parentdir")))
+        self.assertTrue(made(j("samplerepo")))
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 

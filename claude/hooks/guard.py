@@ -1031,7 +1031,7 @@ class SessionMade:
 
     def __init__(self, transcript: str | None, tool_use_id: str | None = None):
         self.transcript, self.tool_use_id, self.loaded = transcript, tool_use_id, False
-        self.start, self.created = None, set()
+        self.start, self.created, self.first = None, set(), {}  # first：パスを最初に触った操作が「作る」だったか
 
     def load(self):
         if self.loaded:
@@ -1068,32 +1068,51 @@ class SessionMade:
             error, body = results.get(b.get("id"), (True, ""))  # 結果のないもの（途中で止まった）は数えない
             if error:
                 continue
-            inp = b.get("input") or {}
-            if b.get("name") == "Write" and inp.get("file_path") and "created" in body:
-                self.created.add(os.path.normpath(inp["file_path"]))
-            elif b.get("name") == "Bash":
-                self.created |= self.bash_created(inp.get("command", ""), cwd)
+            inp, name = b.get("input") or {}, b.get("name")
+            if name in ("Edit", "MultiEdit", "NotebookEdit") and (inp.get("file_path") or inp.get("notebook_path")):
+                self.first.setdefault(os.path.normpath(inp.get("file_path") or inp.get("notebook_path")), False)
+            elif name == "Write" and inp.get("file_path"):
+                self.first.setdefault(os.path.normpath(inp["file_path"]), body.lstrip().startswith("File created successfully"))
+            elif name == "Bash":
+                made, edited = self.bash_effects(inp.get("command", ""), cwd)
+                for p in edited:  # 同じコマンドで作って書き換えたものは、作っていない側に倒す
+                    self.first.setdefault(p, False)
+                for p in made:
+                    self.first.setdefault(p, True)
+        # 最初に触った操作が「作る」だったものだけ。前からあるファイルを Edit・上書き・sed -i で書き換えると作られた時刻が新しくなるので、
+        # そのあとに >> や touch で書いても、作ったとはみなさない（4 回目の確かめ役の指摘）
+        self.created = {p for p, v in self.first.items() if v}
 
     @staticmethod
-    def bash_created(cmd: str, cwd: str) -> set[str]:
+    def bash_effects(cmd: str, cwd: str) -> tuple[set[str], set[str]]:
+        """Bash のコマンドが (作ったパス, 書き換えたパス)。"""
         sh = parse(cmd, cwd)
         if not sh:
-            return set()
-        out = {p for p in sh.written if p != "/dev/null"}
+            return set(), set()
+        made, edited = {p for p in sh.written if p != "/dev/null"}, set()
         at = lambda c, a: os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a)))
         for c in sh.cmds:
             args = [a for a in positional(c.words[1:]) if "$" not in a]
             if c.name in ("touch", "mkdir", "tee"):
-                out |= {at(c, a) for a in args}
+                made |= {at(c, a) for a in args}
+                if c.name == "mkdir" and has_flag(c.words[1:], "p", "--parents"):  # 親も作る。前からある親は、作られた時刻で外れる
+                    for a in args:
+                        p = os.path.dirname(at(c, a))
+                        while p not in ("/", os.path.dirname(p)):
+                            made.add(p)
+                            p = os.path.dirname(p)
             elif c.name in ("cp", "mv") and len(args) >= 2:
                 dst = at(c, args[-1])
-                out |= {os.path.join(dst, os.path.basename(a)) for a in args[:-1]} if os.path.isdir(dst) and len(args) > 1 else set()
-                out.add(dst)
+                made |= {os.path.join(dst, os.path.basename(a)) for a in args[:-1]} if os.path.isdir(dst) else set()
+                made.add(dst)
+            elif c.name == "sed" and any(w == "-i" or w.startswith(("-i", "--in-place")) for w in c.words[1:]):
+                edited |= {at(c, a) for a in args if os.path.isfile(at(c, a))}
             elif c.name == "git" and git_parts(c)[1] == "clone":
-                rest = positional(git_parts(c)[2])
+                rest = positional(git_parts(c)[2], "bocuj", ("--branch", "--origin", "--depth", "--config", "--reference",
+                                                             "--template", "--jobs", "--filter"))
                 if rest:
-                    out.add(at(c, rest[1]) if len(rest) > 1 else at(c, re.sub(r"\.git$", "", rest[0].rstrip("/").rsplit("/", 1)[-1])))
-        return out
+                    made.add(at(c, rest[1]) if len(rest) > 1 else at(c, re.sub(r"\.git$", "", rest[0].rstrip("/").rsplit("/", 1)[-1])))
+        return made, edited
 
     def born_after(self, p: str) -> bool:
         try:
