@@ -281,6 +281,38 @@ class Rm(unittest.TestCase):
         self.assertIsNone(self.bash("docker volume ls -q | xargs docker volume rm"))
         self.assertIn("push する", self.bash("find . -maxdepth 1 -exec git -C {} push \\;")[1])
 
+    def test_reversible(self):
+        # 2026-12-11：戻せるもの（作り直せる生成物・コミット済みで変更のないもの）は聞かない。
+        # 12-09〜12-11 の rm の確認 35 件の大半は .wrangler/state・node_modules だった
+        import subprocess
+        r = tempfile.mkdtemp()
+        run = lambda *a: subprocess.run(["git", "-C", r, *a], capture_output=True, check=True)
+        run("init", "-q")
+        for rel, text in (("a.txt", "a"), ("src/b.txt", "b"), (".gitignore", "node_modules/\n.wrangler/\n.env\n*.tmp.mjs\n"),
+                          ("node_modules/x/i.js", ""), (".wrangler/state/d.db", ""), (".env", "SECRET=1"),
+                          ("t.tmp.mjs", ""), ("new.txt", ""), ("src/c.txt", "c")):
+            os.makedirs(os.path.dirname(os.path.join(r, rel)) or r, exist_ok=True)
+            Path(r, rel).write_text(text)
+        run("add", "a.txt", "src/b.txt", "src/c.txt", ".gitignore")
+        run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i")
+        Path(r, "src/c.txt").write_text("changed")
+        j = lambda p: os.path.join(r, p)
+        for p in ("node_modules", ".wrangler/state", "t.tmp.mjs", "a.txt"):
+            self.assertTrue(guard.reversible(j(p)), p)
+        # .env は gitignore されていても作り直せない。変更のあるもの・コミットしていないもの・リポジトリそのものは聞く
+        for p in (".env", "new.txt", "src", "src/c.txt", "", "missing"):
+            self.assertFalse(guard.reversible(j(p)), p)
+        orig = guard.in_temp
+        guard.in_temp = lambda p: False  # mkdtemp は一時の場所なので、ここだけ外す
+        try:
+            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf node_modules .wrangler/state a.txt", "/"), [])
+            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm -rf node_modules .env", "/")], [j(".env")])
+            # cd が失敗するかもしれないとき・ワイルドカードは、戻せるかを決められないので聞く
+            self.assertTrue(guard.rm_targets(f"cd {r}/nope; rm -rf node_modules", "/"))
+            self.assertTrue(guard.rm_targets(f"cd {r} && rm -rf *.txt", "/"))
+        finally:
+            guard.in_temp = orig
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 

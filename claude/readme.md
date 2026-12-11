@@ -103,7 +103,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
 | main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
 | `brew install` が Python・node・java を依存で入れる | CLAUDE.md（Python） | ユーザーに聞く |
-| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にある、変数で読めない | settings の `Bash(rm *)` の代わり（一時の場所の片付けで聞かないように） | 消し先とその場所（git の中か外か）を出して聞く |
+| `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にあり、戻せない。変数で読めない | settings の `Bash(rm *)` の代わり。戻せるもの（gitignore 済みの作り直せる生成物 `node_modules`・`.wrangler`・`dist` など、コミット済みで変更のないもの）は聞かない（2026-12-11、pstack の「元に戻せる作業は聞かない」） | 消し先とその場所（git の中か外か）を出して聞く |
 | 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。

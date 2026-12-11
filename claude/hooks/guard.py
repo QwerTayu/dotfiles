@@ -985,8 +985,40 @@ def in_git(path: str) -> bool:
     return r.returncode == 0
 
 
+# 作り直せる生成物。gitignore されていて、名前がこれに当たるものだけを「戻せる」とみなす
+# （.env や mise.local.toml も gitignore されているが、作り直せないので入れない）
+REGENERABLE = re.compile(r"(?:node_modules|\.wrangler|dist|build|out|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|"
+                         r"\.parcel-cache|\.vite|coverage|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|"
+                         r"\.venv|target|\.gradle|DerivedData|.*\.tmp(?:\..*)?|.*\.pyc)")
+
+
+def git_run(path: str, *args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", path, *args], capture_output=True, text=True)
+
+
+def reversible(p: str) -> bool:
+    """消しても戻せるか：作り直せる生成物（gitignore 済み）か、コミット済みで変更のないものか。
+    pstack の「元に戻せる作業は聞かない」に合わせた（2026-12-11）。読めないときは戻せないとみなす。"""
+    if not os.path.lexists(p) or os.path.islink(p):
+        return False
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    top = git_run(d, "rev-parse", "--show-toplevel")
+    if top.returncode:
+        return False
+    root = os.path.realpath(top.stdout.strip())
+    real = os.path.realpath(p)
+    if real == root or os.path.exists(os.path.join(real, ".git")) or not real.startswith(root + os.sep):
+        return False  # リポジトリそのもの・入れ子のリポジトリ（.git ごと消える）
+    rel = os.path.relpath(real, root)
+    if any(REGENERABLE.fullmatch(part) for part in rel.split(os.sep)):
+        return git_run(root, "check-ignore", "-q", rel).returncode == 0
+    tracked = git_run(root, "ls-files", "--", rel)
+    status = git_run(root, "status", "--porcelain", "--ignored", "--", rel)
+    return bool(tracked.stdout.strip()) and tracked.returncode == 0 and status.returncode == 0 and not status.stdout.strip()
+
+
 def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
-    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものは入れない。"""
+    """rm の消し先ごとに (パス, 説明) を返す。一時の場所のものと、戻せるもの（reversible）は入れない。"""
     out = []
     for c in commands(cmd, cwd, "rm"):
         if c.xargs:
@@ -997,8 +1029,8 @@ def rm_targets(cmd: str, cwd: str) -> list[tuple[str, str]]:
                 out.append((a, "変数の中身が読めない"))
             elif in_temp(p) and not c.sure and not os.path.isabs(a) and not in_temp(os.path.join(cwd, a)):
                 out.append((p, f"cd が失敗・省略されると、{os.path.normpath(os.path.join(cwd, a))} を消す"))
-            elif not in_temp(p):
-                out.append((p, "git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
+            elif not in_temp(p) and not (c.sure and "*" not in a and "?" not in a and reversible(p)):
+                out.append((p,"git のリポジトリの中（コミットしていない変更は戻せない）" if in_git(p) else "git の外（戻せない）"))
     return out
 
 
