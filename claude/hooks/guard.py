@@ -1424,6 +1424,8 @@ def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
     pos, flags = push_args(args)
     if not flags <= PLAIN_PUSH_FLAGS or [a for a in args if not a.startswith("-")] != pos:
         return None
+    if git_out(path, "config", "--type=bool", "--get", "push.followTags") == "true":
+        return None  # タグも一緒に送られる（確かめ役の指摘）
     urls = push_urls(sh, c)
     matches = [PERSONAL_URL.fullmatch(u) for u, _ in urls or []]
     if not matches or not all(matches) or len({m.group(1) for m in matches}) != 1:

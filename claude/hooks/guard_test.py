@@ -535,6 +535,14 @@ class PersonalPush(unittest.TestCase):
         self.git("config", "branch.main.pushRemote", "gh")
         self.assertNotEqual(self.judge("git push")[0], "allow")
 
+    def test_follow_tags_asks(self):
+        # 確かめ役の指摘：push.followTags=true だと、ふつうの git push でも注釈付きのタグが送られる
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("tag", "-a", "v1", "-m", "v1")
+        self.git("config", "push.followTags", "true")
+        for cmd in ("git push", "git push origin main"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
