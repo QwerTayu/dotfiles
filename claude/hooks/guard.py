@@ -1022,14 +1022,16 @@ def reversible(p: str) -> bool:
 
 class SessionMade:
     """このセッションで作ったファイルか（2026-12-11、ユーザーが「聞かなくていい」と決めた）。
-    作ったとみなすのは、git で管理していない、作られた時刻がセッションの始まりより後、かつ
-    このセッションで Write したパスか、ほかの Bash のコマンドに名前が出てきたもの。
-    始まりは、セッションの最初か、最後にコンパクションした時刻の遅いほう（2026-12-11。要約で中身を覚えていないものは数えない）。
-    フォルダは、中身が全部この条件の時刻より後のときだけ。会話の記録は、要るときに 1 回だけ読む。"""
+    作ったとみなすのは、git で管理しておらず、作られた時刻がセッションの始まりより後で、作った証拠があるもの。
+    証拠は、Write が「新しく作った」と返したパスと、成功した Bash の書き込み先（> のリダイレクト・touch・mkdir・tee・
+    cp と mv の行き先・git clone の行き先）だけ。名前が出てきただけのもの、Edit や sed -i で書き換えただけのもの
+    （作られた時刻は新しくなる）、失敗・拒否した呼び出しは数えない（レビュー R1）。
+    始まりは、セッションの最初か、最後にコンパクションした時刻の遅いほう（要約で中身を覚えていないものは数えない）。
+    フォルダは、フォルダそのものを作った証拠があり、中身が全部始まりより後に作られたときだけ。会話の記録は、要るときに 1 回だけ読む。"""
 
     def __init__(self, transcript: str | None, tool_use_id: str | None = None):
         self.transcript, self.tool_use_id, self.loaded = transcript, tool_use_id, False
-        self.start, self.written, self.text = None, set(), ""
+        self.start, self.created = None, set()
 
     def load(self):
         if self.loaded:
@@ -1038,7 +1040,7 @@ class SessionMade:
         if not self.transcript or not os.path.exists(self.transcript):
             return
         import datetime
-        texts = []
+        uses, results = [], {}
         with open(self.transcript, encoding="utf-8") as f:
             for line in f:
                 try:
@@ -1051,16 +1053,47 @@ class SessionMade:
                         self.start = t if self.start is None else max(self.start, t)
                     except ValueError:
                         pass
-                c = (e.get("message") or {}).get("content") if e.get("type") == "assistant" else None
+                c = (e.get("message") or {}).get("content")
                 for b in c if isinstance(c, list) else []:
-                    if not isinstance(b, dict) or b.get("type") != "tool_use" or b.get("id") == self.tool_use_id:
+                    if not isinstance(b, dict):
                         continue
-                    inp = b.get("input") or {}
-                    if b.get("name") in ("Write", "NotebookEdit") and inp.get("file_path"):
-                        self.written.add(os.path.normpath(inp["file_path"]))
-                    elif b.get("name") == "Bash":
-                        texts.append(inp.get("command", ""))
-        self.text = "\n".join(texts)
+                    if b.get("type") == "tool_use" and b.get("id") != self.tool_use_id:
+                        uses.append((b, e.get("cwd") or "/"))
+                    elif b.get("type") == "tool_result":
+                        body = b.get("content")
+                        if isinstance(body, list):
+                            body = " ".join(x.get("text", "") for x in body if isinstance(x, dict))
+                        results[b.get("tool_use_id")] = (bool(b.get("is_error")), str(body or ""))
+        for b, cwd in uses:
+            error, body = results.get(b.get("id"), (True, ""))  # 結果のないもの（途中で止まった）は数えない
+            if error:
+                continue
+            inp = b.get("input") or {}
+            if b.get("name") == "Write" and inp.get("file_path") and "created" in body:
+                self.created.add(os.path.normpath(inp["file_path"]))
+            elif b.get("name") == "Bash":
+                self.created |= self.bash_created(inp.get("command", ""), cwd)
+
+    @staticmethod
+    def bash_created(cmd: str, cwd: str) -> set[str]:
+        sh = parse(cmd, cwd)
+        if not sh:
+            return set()
+        out = {p for p in sh.written if p != "/dev/null"}
+        at = lambda c, a: os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a)))
+        for c in sh.cmds:
+            args = [a for a in positional(c.words[1:]) if "$" not in a]
+            if c.name in ("touch", "mkdir", "tee"):
+                out |= {at(c, a) for a in args}
+            elif c.name in ("cp", "mv") and len(args) >= 2:
+                dst = at(c, args[-1])
+                out |= {os.path.join(dst, os.path.basename(a)) for a in args[:-1]} if os.path.isdir(dst) and len(args) > 1 else set()
+                out.add(dst)
+            elif c.name == "git" and git_parts(c)[1] == "clone":
+                rest = positional(git_parts(c)[2])
+                if rest:
+                    out.add(at(c, rest[1]) if len(rest) > 1 else at(c, re.sub(r"\.git$", "", rest[0].rstrip("/").rsplit("/", 1)[-1])))
+        return out
 
     def born_after(self, p: str) -> bool:
         try:
@@ -1072,17 +1105,13 @@ class SessionMade:
         if not os.path.lexists(p) or os.path.islink(p):
             return False
         self.load()
-        if self.start is None:
+        p = os.path.normpath(p)
+        if self.start is None or p not in self.created or not self.born_after(p):
             return False
-        name = os.path.basename(p)
-        named = p in self.written or (len(name) >= 4 and name in self.text)  # 短い名前は偶然当たるので、名前では見ない
         if os.path.isdir(p):
-            named = named or any(w.startswith(p + os.sep) for w in self.written)
             items = [os.path.join(r, n) for r, ds, fs in os.walk(p) for n in ds + fs]
             if len(items) > 5000 or not all(self.born_after(i) for i in items):
                 return False
-        if not named or not self.born_after(p):
-            return False
         d = p if os.path.isdir(p) else os.path.dirname(p)
         tracked = git_run(d, "ls-files", "--", p)
         return not (tracked.returncode == 0 and tracked.stdout.strip())

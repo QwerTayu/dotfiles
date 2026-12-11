@@ -329,42 +329,61 @@ class Rm(unittest.TestCase):
         self.assertTrue(guard.reversible(os.path.join(r, "tools/build/node_modules")))
 
     def test_session_made(self):
-        # 2026-12-11：このセッションで作ったファイルは聞かない（probe-tmp.mjs・zz-repro.test.ts のような使い捨て）
+        # 2026-12-11：このセッションで作ったファイルは聞かない。作った証拠（Write で新しく作った・Bash の書き込み先）があるものだけ（レビュー R1）
         import json, subprocess, time, datetime
         r = tempfile.mkdtemp()
         subprocess.run(["git", "-C", r, "init", "-q"], check=True)
-        old = Path(r, "old-note.txt"); old.write_text("x")  # セッションより前からある
+        before = Path(r, "notes-2025.txt"); before.write_text("x")  # セッションより前からある
         tracked = Path(r, "tracked.txt"); tracked.write_text("t")
         subprocess.run(["git", "-C", r, "add", "tracked.txt"], check=True)
         time.sleep(1.1)
         start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
         time.sleep(0.1)
-        probe, written, other = Path(r, "probe-tmp.mjs"), Path(r, "notes.md"), Path(r, "someone-else.txt")
-        for f in (probe, written, other):
-            f.write_text("p")
-        os.makedirs(os.path.join(r, "dist/zz-sim"))
-        Path(r, "dist/zz-sim/app.js").write_text("")
+        j = lambda p: os.path.join(r, p)
+        # Claude が作ったもの
+        for p in ("probe-tmp.mjs", "out.log", "touched.txt", "notes.md"):
+            Path(r, p).write_text("p")
+        os.makedirs(j("scratch/sub"))
+        Path(r, "scratch/a.txt").write_text("")
+        Path(r, "scratch/sub/b.txt").write_text("")
+        # ユーザー（やほかのセッション）が途中で作ったもの
+        Path(r, ".env").write_text("SECRET=1")
+        os.makedirs(j("drafts"))
+        Path(r, "drafts/chapter1.md").write_text("user")
+        Path(r, "drafts/claude.md").write_text("claude")
+        Path(r, "denied.txt").write_text("d")
+        subprocess.run(["sed", "-i", "", "s/x/y/", str(before)], check=True)  # 前からあるファイルを書き換えると、作られた時刻が新しくなる
+        uses, n = [], [0]
+
+        def use(name, inp, result="ok", error=False, cwd=r):
+            n[0] += 1
+            i = f"t{n[0]}"
+            uses.append({"type": "assistant", "cwd": cwd, "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}})
+            uses.append({"type": "user", "cwd": cwd, "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": result, "is_error": error}]}})
+
+        use("Bash", {"command": "cat > probe-tmp.mjs && node probe-tmp.mjs > out.log; touch touched.txt"})
+        use("Write", {"file_path": j("notes.md")}, f"File created successfully at: {j('notes.md')}")
+        use("Bash", {"command": "mkdir scratch && mkdir scratch/sub && echo a > scratch/a.txt && echo b > scratch/sub/b.txt"})
+        use("Bash", {"command": "cat .env.example"})  # 名前が似ているだけ
+        use("Write", {"file_path": j("drafts/claude.md")}, f"File created successfully at: {j('drafts/claude.md')}")
+        use("Write", {"file_path": j("tracked.txt")}, "The file has been updated successfully.")
+        use("Bash", {"command": "echo d > denied.txt"}, "Permission denied", error=True)  # 失敗・拒否した呼び出しは数えない
+        use("Bash", {"command": f"rm {j('notes-2025.txt')}"}, "denied by user", error=True)  # 断られた rm を打ち直す形
+        use("Bash", {"command": "rm .env"})  # 今打とうとしているコマンド自身
+        lines = [{"type": "user", "timestamp": start, "message": {"content": "x"}}] + uses
         t = Path(tempfile.mkdtemp(), "t.jsonl")
-        use = lambda i, name, inp: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}
-        t.write_text("\n".join(json.dumps(e) for e in [
-            {"type": "user", "timestamp": start, "message": {"content": "x"}},
-            use("1", "Bash", {"command": f"cd {r} && cat > probe-tmp.mjs; npm run build -- --out dist/zz-sim; echo old-note.txt; echo tracked.txt"}),
-            use("2", "Write", {"file_path": str(written)}),
-            use("3", "Bash", {"command": f"rm {other}"}),  # 今打とうとしているコマンド自身は数えない
-        ]))
-        made = guard.SessionMade(str(t), "3")
-        self.assertTrue(made(str(probe)))
-        self.assertTrue(made(str(written)))
-        self.assertTrue(made(os.path.join(r, "dist/zz-sim")))
-        self.assertFalse(made(str(other)))  # 名前が出てくるのは今のコマンドだけ
-        self.assertFalse(made(str(old)))  # セッションより前からある
-        self.assertFalse(made(str(tracked)))  # git で管理している
-        self.assertFalse(guard.SessionMade(None)(str(probe)))
+        t.write_text("\n".join(json.dumps(e) for e in lines))
+        made = guard.SessionMade(str(t), f"t{n[0]}")
+        for p in ("probe-tmp.mjs", "out.log", "touched.txt", "notes.md", "scratch/sub/b.txt", "scratch"):
+            self.assertTrue(made(j(p)), p)
+        for p in (".env", "drafts", "denied.txt", "notes-2025.txt", "tracked.txt"):
+            self.assertFalse(made(j(p)), p)
+        self.assertFalse(guard.SessionMade(None)(j("notes.md")))
         orig = guard.in_temp
         guard.in_temp = lambda p: False
         try:
-            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf probe-tmp.mjs dist/zz-sim", "/", made), [])
-            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm probe-tmp.mjs old-note.txt", "/", made)], [str(old)])
+            self.assertEqual(guard.rm_targets(f"cd {r} && rm -rf probe-tmp.mjs scratch", "/", made), [])
+            self.assertEqual([p for p, _ in guard.rm_targets(f"cd {r} && rm .env probe-tmp.mjs", "/", made)], [j(".env")])
         finally:
             guard.in_temp = orig
 
