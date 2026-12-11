@@ -1010,6 +1010,8 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
             base, args = c.cwd, c.words[1:]
             pos = positional(args, "tSe" if c.name != "ln" else "t", ("--target-directory", "--suffix", "--rsh"))
             dest = flag(args, "-t", "--target-directory") or (pos[-1] if len(pos) > 1 else None)
+            if c.name == "ln" and len(pos) == 1 and not dest:
+                dest = "."  # ln は、置き先を書かなければ今のフォルダに置く
             srcs = [a for a in pos if a != dest]
             if not dest:
                 continue
