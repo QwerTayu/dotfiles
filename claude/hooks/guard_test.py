@@ -183,10 +183,13 @@ class SkillInstall(unittest.TestCase):
     def test_plugin(self):
         # 2026-12-11：lemo-opuscar を README のとおり plugin で入れた形。skills.txt を通らない
         for c in ("claude plugin marketplace add lemomo-ai/lemo-opuscar", "claude plugin install lemo-opuscar@lemolab",
-                  "claude plugins i foo@bar", "cd ~/dotfiles && claude plugin install --scope user foo@bar"):
+                  "claude plugins i foo@bar", "cd ~/dotfiles && claude plugin install --scope user foo@bar",
+                  # claude のグローバルのフラグ（値を取るものも）が前にあっても見る
+                  "claude --settings x.json plugin install foo@bar", "claude --debug plugin install foo@bar"):
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("skills.txt", r[1], c)
+            self.assertRegex(r[1], r"（plugins? (install|i|marketplace add)", c)
 
     def test_plugin_ok(self):
         for c in ("claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
