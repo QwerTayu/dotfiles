@@ -481,6 +481,12 @@ class PersonalPush(unittest.TestCase):
         guard.scan_patterns = lambda: [("手元のホームのパス", __import__("re").compile(r"@Users/me"))]
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_non_ascii_file_name_scanned(self):
+        # レビュー R7：core.quotePath が既定だと、日本語のファイル名は 8 進の形で出て、言葉に当たらない
+        self.commit("秘密の名前.txt", "x\n", "add file")
+        guard.scan_patterns = lambda: [("秘密の言葉", __import__("re").compile("秘密の名前"))]
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
