@@ -237,12 +237,15 @@ class SkillInstall(unittest.TestCase):
                   "gh repo clone o/r ~/.claude/skills/r", "cd ~/.claude/skills && gh repo clone o/r -- --depth 1", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
                   "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
                   "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo",
-                  "cd ~/.claude/skills && ln -s /tmp/evil"):  # 置き先を書かなければ、今のフォルダに置く
+                  "cd ~/.claude/skills && ln -s /tmp/evil",
+                  # ln -s の相対パスは、リンクを置くフォルダから解決する（ここでは ~/.claude/skills/foo を指す壊れたリンク）
+                  "cd ~/Documents/personal/personal-agent-skills/skills && ln -sfn foo ~/.claude/skills/foo"):  # 置き先を書かなければ、今のフォルダに置く
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("setup-agent-skills.sh", r[1], c)
         for c in ("git clone https://github.com/o/r /tmp/r", "gh repo clone o/r /tmp/r", "gh repo view o/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
                   "ln -sfn ~/Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/foo",
+                  "ln -sfn ../../Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/zz-test-foo",
                   # 非公開の自作 skill（そのリポジトリの CLAUDE.md の手順で、手でリンクする）
                   "ln -sfn ~/Documents/personal/personal-agent-skills-private/skills/dream ~/.claude/skills/dream",
                   'cd ~/Documents/personal/personal-agent-skills-private && ln -s "$PWD/skills/dream" ~/.claude/skills/dream',

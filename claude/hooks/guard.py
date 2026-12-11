@@ -1017,8 +1017,13 @@ def check_copy_skill(cmd: str, cwd: str) -> str | None:
                 continue
         if "$" in dest or not inside(at(c, base, dest)):
             continue
-        if c.name == "ln" and srcs and all(at(c, base, s).startswith(tuple(o + os.sep for o in OWN_SKILLS)) for s in srcs):
-            continue  # 自作の skill へのリンク
+        if c.name == "ln" and srcs:
+            # ln -s の相対パスは、リンクを置くフォルダから解決される（置き先が今あるフォルダなら、その中に置く）
+            d = at(c, base, dest)
+            link_dir = d if dest.endswith("/") or (os.path.isdir(d) and not os.path.islink(d)) else os.path.dirname(d)
+            src_base = link_dir if has_flag(c.words[1:], "s", "--symbolic") else base
+            if all(at(c, src_base, s).startswith(tuple(o + os.sep for o in OWN_SKILLS)) for s in srcs):
+                continue  # 自作の skill へのリンク
         return (f"~/.claude/skills に直接置かない（{c.name}）。他人の skill なら、{SKILL_ROUTE}。"
                 f"自作の skill なら、{OWN_SKILLS[0]} に置いて ./setup-agent-skills.sh でリンクする"
                 f"（非公開のものは {OWN_SKILLS[1]} に置き、ln -s でリンクする）。")
