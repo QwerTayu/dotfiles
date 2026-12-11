@@ -645,6 +645,13 @@ class PersonalPush(unittest.TestCase):
         self.commit("b.txt", "x\n", "b")
         self.assertEqual(self.judge("git push -u origin feat")[0], "allow")  # main のときだけ動く
 
+    def test_workflow_run_deploy_asks(self):
+        # 4 回目の確かめ役の指摘：CI のあとに workflow_run で動くデプロイを見落としていた
+        os.makedirs(Path(self.r, ".github/workflows"))
+        self.commit(".github/workflows/deploy.yml", "name: deploy\non:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]\n"
+                    "    branches: [main]\njobs:\n  d:\n    steps:\n      - run: npx wrangler deploy\n", "deploy")
+        self.assertEqual(self.judge("git push")[0], "ask")
+
     def test_ci_and_tag_workflows_allowed(self):
         # テストだけの CI や、タグでだけ動くデプロイは、ふつうのブランチの push では聞かない
         os.makedirs(Path(self.r, ".github/workflows"))

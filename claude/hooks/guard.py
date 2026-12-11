@@ -1543,9 +1543,9 @@ def deploy_workflow(path: str, src: str, dst: str) -> str | None:
         t = git_out(path, "show", f"{src}:.github/workflows/{f}") or ""
         on = re.search(r"(?ms)^['\"]?on['\"]?\s*:(.*?)(?=^\S|\Z)", t)
         block = on.group(1) if on else ""
-        if not re.search(r"\bpush\b", block) or not DEPLOY_WORDS.search(t):
+        if not re.search(r"\b(?:push|workflow_run)\b", block) or not DEPLOY_WORDS.search(t):
             continue
-        pm = re.search(r"(?ms)^([ \t]*)push\s*:(.*?)(?=^\1\S|\Z)", block)
+        pm = re.search(r"(?ms)^([ \t]*)(?:push|workflow_run)\s*:(.*?)(?=^\1\S|\Z)", block)  # workflow_run は、push のあとの CI から動く
         sub = pm.group(2) if pm else ""
         lists = {}
         for key in ("branches", "branches-ignore", "tags"):
