@@ -292,7 +292,7 @@ launchd は起動したときのタイムゾーンで時刻を数える。新し
 Claude Code の skill は別に更新する。
 
 ```sh
-gh skill update --all     # claude/skills.txt から入れた skill（--dry-run で確認だけ）
+gh skill update --all     # claude/skills.txt から入れた skill（--dry-run で確認だけ）。更新したものは skillspector scan ~/.claude/skills/<名前> --no-llm で調べ直す
 ./setup-agent-skills.sh   # Herdr アプリと herdr-core の skill を、今の版で書き出し直す
 ```
 
@@ -477,9 +477,14 @@ git push
 - `~/.claude/skills/` の中身は dotfiles に入れない。`setup-agent-skills.sh` が出どころごとに入れる。
   - Herdr アプリと herdr-core の skill: `herdr-app --skill` と `hc --skill` の出力を、`~/.claude/skills/herdr-app/SKILL.md` と
     `~/.claude/skills/herdr-core/SKILL.md` に書き出す。出力に skill の名前と説明（frontmatter）がないので、`setup-agent-skills.sh` が先頭に足す。
-  - 他人の skill: `claude/skills.txt` の各行を `gh skill install ... --agent claude-code --scope user` で入れる。
+  - 他人の skill: `claude/skills.txt` の各行を `gh skill install ... --dir <一時フォルダ>` で入れ、
+    [SkillSpector](https://github.com/NVIDIA/SkillSpector)（`skillspector scan --no-llm`）で調べてから `~/.claude/skills/` に移す。
     リポジトリは clone されず、その skill のフォルダだけがコピーされる。
-    `--agent` と `--scope` を省くと別のエージェント向けに今のディレクトリへ入れようとするので、必ず付ける。
+    `--dir` で入れたものは、`--agent claude-code --scope user` で入れたものと中身が同じ（`gh skill update` が読む frontmatter の metadata も同じ）。
+    点数が 50 を超えたら（`skillspector` の終了コード 1）・調べられなかったら入れない。
+    指摘を読んで入れてよいと決めたら、`SKILL_SCAN_ALLOW="<名前>" ./setup-agent-skills.sh` で入れる。
+    `skillspector` がなければ入れずに飛ばす（新しい Mac では `brew bundle` のあとに実行し直す）。
+    Claude が `claude plugin install`・`gh skill install`・`npx skills add` で直接入れようとしたら、`claude/hooks/guard.py` が止めるか聞く。
     `gh skill` には lockfile も削除コマンドもない。消すときは `claude/skills.txt` の行と `~/.claude/skills/<名前>` を手で消す。
     `gh skill` はまだ preview なので、使い方が変わることがある。
   - 自作の skill: [QwerTayu/personal-agent-skills](https://github.com/QwerTayu/personal-agent-skills)（public）に置く。

@@ -176,6 +176,54 @@ class Brew(unittest.TestCase):
         self.assertIsNone(guard.check_brew("brew deps marp-cli", deps=self.deps, resolve=self.resolve))
 
 
+class SkillInstall(unittest.TestCase):
+    def judge(self, cmd):
+        return guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": "/Users/me/dotfiles"})
+
+    def test_plugin(self):
+        # 2026-12-11：lemo-opuscar を README のとおり plugin で入れた形。skills.txt を通らない
+        for c in ("claude plugin marketplace add lemomo-ai/lemo-opuscar", "claude plugin install lemo-opuscar@lemolab",
+                  "claude plugins i foo@bar", "cd ~/dotfiles && claude plugin install --scope user foo@bar",
+                  # claude のグローバルのフラグ（値を取るものも）が前にあっても見る
+                  "claude --settings x.json plugin install foo@bar", "claude --debug plugin install foo@bar"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "ask", c)
+            self.assertIn("skills.txt", r[1], c)
+            self.assertRegex(r[1], r"（plugins? (install|i|marketplace add)", c)
+
+    def test_plugin_ok(self):
+        for c in ("claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
+                  "claude plugin list", "echo claude plugin install x"):
+            self.assertIsNone(self.judge(c), c)
+
+    def test_gh_skill(self):
+        for c in ("gh skill install lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar --agent claude-code --scope user",
+                  "gh skills install o/r s --dir ~/.claude/skills", "gh -R o/r skill install s",
+                  # add は install の別名（gh 2.106 の help の ALIASES）
+                  "gh skill add lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar --agent claude-code --scope user",
+                  "gh skills add o/r s --agent claude-code --scope user"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "deny", c)
+            self.assertIn("setup-agent-skills.sh", r[1], c)
+
+    def test_npx_skills(self):
+        # README によく書かれている vercel の skills CLI も、skills.txt を通らない
+        for c in ("npx skills add o/r", "npx -y skills add o/r --skill s -g", "npx skills@latest add o/r",
+                  "bunx skills add o/r", "pnpm dlx skills add o/r"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "deny", c)
+            self.assertIn("setup-agent-skills.sh", r[1], c)
+        for c in ("npx skills find terraform", "npx skills list", "npx prettier --write skills"):
+            self.assertIsNone(self.judge(c), c)
+
+    def test_gh_skill_ok(self):
+        # 中身を見る・調べるために一時の場所へ入れるのはよい
+        for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",
+                  "gh skill add o/r s --dir /tmp/s",
+                  "gh skill preview o/r s", "gh skill list", "gh skill search terraform"):
+            self.assertIsNone(self.judge(c), c)
+
+
 class Rm(unittest.TestCase):
     # 2026-12-04 に確認の画面が出た、レビュー役のコマンドの形
     SCREEN = ("S=/private/tmp/claude-501/x/scratchpad; rm -rf $S/r && mkdir $S/r && git -C $S/r init -q && "
