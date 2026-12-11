@@ -688,24 +688,44 @@ class PersonalPush(unittest.TestCase):
 
 
 class SecretRead(unittest.TestCase):
-    """cat などで秘密の場所を読むと、中身が会話と記録に入る。読む前に聞く（レビュー R16）。"""
+    """cat などで秘密の場所を読むと、中身が会話と記録に入る。読む前に聞く（レビュー R16）。HOME は一時フォルダにする。"""
 
-    def check(self, cmd, cwd="/Users/me/proj"):
-        return getattr(guard, "check_secret_read", lambda c, w: None)(cmd, cwd)
+    def setUp(self):
+        self.saved_home = os.environ.get("HOME")
+        self.home = tempfile.mkdtemp()
+        os.environ["HOME"] = self.home
+        for rel in (".config/cctag/config.env", ".aws/credentials", ".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".ssh/config",
+                    "proj/.env", "proj/.env.example", "proj/.env.local", "proj/readme.md", "proj/setup.sh",
+                    "plain/data.json", "plain/package.json", "plain/.gitignore", "Downloads/client_secret_123.json"):
+            os.makedirs(os.path.dirname(os.path.join(self.home, rel)), exist_ok=True)
+            Path(self.home, rel).write_text("x")
+        self.proj, self.plain = os.path.join(self.home, "proj"), os.path.join(self.home, "plain")
+
+    def tearDown(self):
+        os.environ["HOME"] = self.saved_home
+
+    def check(self, cmd, cwd=None):
+        return guard.check_secret_read(cmd, cwd or self.proj)
 
     def test_secret_paths_ask(self):
         for cmd in ("cat ~/.config/cctag/config.env", "head -5 .env", "cat .env.local", "cat < ~/.aws/credentials",
                     "cat ~/.ssh/id_ed25519", "grep -rn token ~/.config", "cd ~/.config/cctag && cat config.env",
-                    "sed -n 1p ~/Downloads/client_secret_123.json"):
+                    "sed -n 1p ~/Downloads/client_secret_123.json", "cat ~/.config/cctag/*",
+                    # 4 回目の確かめ役の指摘：パスを書かない rg、paste、xargs で読む形
+                    "cd ~/.config && rg -n token", "cd ~/.config && grep -rn token", "paste ~/.config/cctag/config.env",
+                    "ls ~/.config/cctag/* | xargs cat"):
             self.assertIsNotNone(self.check(cmd), cmd)
 
     def test_ordinary_reads_pass(self):
-        for cmd in ("cat readme.md", "cat .env.example", "cat ~/.ssh/id_ed25519.pub", "grep -n env setup.sh", "ls ~/.config/cctag",
-                    "echo token > .env"):
+        for cmd in ("cat readme.md", "cat .env.example", "cat ~/.ssh/id_ed25519.pub", "cat ~/.ssh/config", "grep -n env setup.sh",
+                    "ls ~/.config/cctag", "echo token > .env", "rg -n token"):
             self.assertIsNone(self.check(cmd), cmd)
+        # 4 回目の確かめ役の指摘：jq のフィルタや grep のパターンを、ファイルと取り違えない
+        for cmd in ("jq -r .key data.json", "jq .env package.json", "grep -n .env .gitignore", "grep -rn credentials.json ."):
+            self.assertIsNone(self.check(cmd, self.plain), cmd)
 
     def test_judge_asks(self):
-        r = guard.judge({"tool_name": "Bash", "cwd": "/Users/me", "tool_input": {"command": "cat ~/.config/cctag/config.env", "description": "x"}})
+        r = guard.judge({"tool_name": "Bash", "cwd": self.home, "tool_input": {"command": "cat ~/.config/cctag/config.env", "description": "x"}})
         self.assertEqual(r[0], "ask")
 
 

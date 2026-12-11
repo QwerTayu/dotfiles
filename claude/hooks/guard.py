@@ -1165,7 +1165,8 @@ def check_rm(cmd: str, cwd: str, made=None) -> str | None:
 # cat などで読むと、中身が会話（API に送られる）と会話の記録に入る。読む前に聞く（2026-12-11、PR #21 のレビュー R16）
 
 READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "sed", "awk", "bat", "xxd", "od", "hexdump",
-           "strings", "base64", "nl", "sort", "uniq", "cut", "jq", "yq", "diff", "cmp", "column", "tac", "rev", "fold", "vim", "vi", "nano"}
+           "strings", "base64", "nl", "sort", "uniq", "cut", "jq", "yq", "diff", "cmp", "column", "tac", "rev", "fold", "vim", "vi", "nano",
+           "paste", "join", "comm"}
 SECRET_FILES = [re.compile(x) for x in (
     r"/\.config/cctag/", r"/\.config/gws[^/]*/", r"(?:^|/)client_secret[^/]*\.json$",
     r"(?:^|/)\.env(?:\.(?!example$|sample$|template$|dist$)[^/]+)?$", r"/\.ssh/id_[^/]+(?<!\.pub)$", r"/\.aws/credentials$",
@@ -1174,16 +1175,28 @@ SECRET_DIRS = ["~/.config/cctag", "~/.config/gws", "~/.ssh", "~/.aws", "~/.confi
 
 
 def check_secret_read(cmd: str, cwd: str) -> str | None:
+    import glob
     sh = parse(cmd, cwd)
     if not sh:
         return None
-    paths = set(sh.reads)
+    at = lambda c, a: os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a)))
+    paths, named, xargs_read = set(sh.reads), set(), False
     for c in sh.cmds:
+        args = [a for a in c.words[1:] if not a.startswith("-") and "$" not in a]
+        named |= {at(c, a) for a in args}  # 読むコマンドでなくても、名前に出したもの（ls … | xargs cat の形）
         if c.name in READERS:
-            paths |= {os.path.normpath(os.path.join(c.cwd, os.path.expanduser(a))) for a in c.words[1:]
-                      if not a.startswith("-") and "$" not in a}
+            paths |= {at(c, a) for a in args}
+            xargs_read = xargs_read or c.xargs
+            recursive = c.name == "rg" or (c.name in ("grep", "egrep", "fgrep") and (has_flag(c.words[1:], "r", "--recursive")
+                                                                                      or has_flag(c.words[1:], "R", "--dereference-recursive")))
+            if recursive and len(args) <= 1:
+                paths.add(c.cwd)  # パスを書かないと、今いるフォルダを丸ごと読む
+    if xargs_read:
+        paths |= named
+    paths = {q for p in paths for q in (glob.glob(p) if any(ch in p for ch in "*?[") else [p])}
     dirs = [os.path.expanduser(d) for d in SECRET_DIRS]
-    hits = sorted(p for p in paths if any(rx.search(p) for rx in SECRET_FILES)
+    # 本当にあるパスだけを見る（jq のフィルタや grep のパターンを、ファイルと取り違えない。4 回目の確かめ役の指摘）
+    hits = sorted(p for p in paths if (os.path.isfile(p) and any(rx.search(p) for rx in SECRET_FILES))
                   or (os.path.isdir(p) and any(d == p or d.startswith(p.rstrip("/") + "/") for d in dirs)))
     if not hits:
         return None
