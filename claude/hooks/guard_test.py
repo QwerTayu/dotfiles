@@ -560,6 +560,15 @@ class PersonalPush(unittest.TestCase):
         self.assertNotEqual(self.judge("git push")[0], "allow")
         self.assertNotEqual(self.judge("git push origin")[0], "allow")
 
+    def test_gh_failure_asks(self):
+        # ユーザーが決めた（2026-12-11）：gh で持ち主・fork かを調べられないときは、漏れが見つからなくても聞く。
+        # git の push は osxkeychain のトークンで動くので、gh だけが失敗することがある
+        guard.repo_info = lambda name: (None, None)
+        self.commit("b.txt", "hello\n", "add b")
+        r = self.judge("git push")
+        self.assertEqual(r[0], "ask")
+        self.assertIn("gh", r[1])
+
     def test_trusted_repo_not_scanned(self):
         # レビュー R10：調べずに許すと決めたリポジトリ（task-management-data）は、gh api が失敗しても聞かない
         import re

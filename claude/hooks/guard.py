@@ -1672,6 +1672,10 @@ def judge_personal_push(cmd: str, cwd: str) -> tuple[str, str] | None:
             found += scan_push(path, base, src, None if private else patterns, binaries=not private)
     notes = []  # 漏れのほかに、push で起きること（デプロイなど）
     for name, path, ranges in infos:
+        if infos_meta[name][0] is None:
+            # push は osxkeychain のトークンで動くので、gh だけが失敗することがある。持ち主（Organization に移したか）と
+            # fork かどうかが分からないので聞く（ユーザーが決めた。2026-12-11）
+            notes.append(f"gh で {name} の持ち主・fork かどうかを調べられない（gh のログイン切れ・通信の失敗など）")
         if name in push_ask_list():
             notes.append(f"いつも聞くと決めたリポジトリ（{PUSH_ASK_LIST}）")
         parent = fork_parent(name)
