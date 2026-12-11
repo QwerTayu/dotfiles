@@ -218,6 +218,15 @@ class SkillInstall(unittest.TestCase):
         for c in ("npx skills find terraform", "npx skills list", "npx prettier --write skills"):
             self.assertIsNone(self.judge(c), c)
 
+    def test_gh_skill_update(self):
+        # 更新した中身は、SkillSpector で調べ直されない
+        for c in ("gh skill update --all", "gh skill update foo --force", "gh skills update --unpin --all", "gh skill update"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "ask", c)
+            self.assertIn("skillspector scan", r[1], c)
+        for c in ("gh skill update --all --dry-run", "gh skill update --dry-run=true", "gh skill update foo --dir /tmp/s"):
+            self.assertIsNone(self.judge(c), c)
+
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい
         for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",

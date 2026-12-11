@@ -946,6 +946,23 @@ def check_gh_skill(cmd: str, cwd: str) -> str | None:
     return None
 
 
+def check_gh_skill_update(cmd: str, cwd: str) -> str | None:
+    """gh skill update で、~/.claude/skills の中身を書き換えるもの（--dry-run と、一時の場所の --dir は除く）。"""
+    for c in commands(cmd, cwd, "gh"):
+        pick, args, _ = gh_parts(c)
+        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["update"]:
+            continue
+        if flag(args + ["true"], "--dry-run") not in (None, "false") or "--dry-run" in args:
+            continue
+        d = flag(args, "--dir")
+        if d and in_temp(os.path.normpath(os.path.join(c.cwd, d))):
+            continue
+        return ("gh skill update は、更新した中身を SkillSpector で調べ直さない。先に --dry-run で何が変わるかを見て、"
+                "更新したら、その skill に skillspector scan --no-llm ~/.claude/skills/<名前> をかけ、結果をユーザーに見せる。"
+                "--unpin で固定を外すと、claude/skills.txt の版とずれる。")
+    return None
+
+
 def check_npx_skills(cmd: str, cwd: str) -> str | None:
     """npx skills add（vercel の skills CLI。README によく書かれている）。bunx・pnpm dlx も同じ。"""
     for c in commands(cmd, cwd, "npx", "bunx", "pnpx", "pnpm"):
@@ -2116,7 +2133,8 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
-        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("skill", check_gh_skill_update(cmd, cwd)),
+                                    ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks += [("scan", pp[1])] if pp else []
