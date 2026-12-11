@@ -52,7 +52,7 @@
 
 # 他人の skill・plugin
 
-- 他人の skill は `claude plugin install` や `gh skill install` で直接入れない。`~/dotfiles/claude/skills.txt` に「`owner/repo path/to/skill コミット`」の 1 行を足し、`~/dotfiles/setup-agent-skills.sh` で入れる。スクリプトが一時フォルダに入れて `skillspector scan --no-llm`（NVIDIA/SkillSpector）で調べ、点数が 50 を超えたら入れない。中身を読んで入れてよいとユーザーが決めたら、`SKILL_SCAN_ALLOW="<名前>"` を付けて実行し直す。
+- 他人の skill は `claude plugin install`・`gh skill install`（`add`）・`npx skills add` で直接入れない。`~/dotfiles/claude/skills.txt` に「`owner/repo path/to/skill コミット`」の 1 行を足し、`~/dotfiles/setup-agent-skills.sh` で入れる。スクリプトが一時フォルダに入れて `skillspector scan --no-llm`（NVIDIA/SkillSpector）で調べ、点数が 50 を超えたら入れない。中身を読んで入れてよいとユーザーが決めたら、`SKILL_SCAN_ALLOW="<名前>"` を付けて実行し直す。
 - hooks などがあって plugin でしか入れられないものは、先に clone して `skillspector scan <フォルダ> --no-llm` をかけ、結果と中身の要点をユーザーに見せてから入れる。
 - `gh skill update` で更新した skill は調べ直されないので、更新したら `skillspector scan ~/.claude/skills/<名前> --no-llm` をかける。
-- `guard.py` の `check_gh_skill`（止める）と `check_plugin`（聞く）が、この道を通らない入れ方を見る。
+- `guard.py` の `check_gh_skill`・`check_npx_skills`（止める）と `check_plugin`（聞く）が、この道を通らない入れ方を見る。

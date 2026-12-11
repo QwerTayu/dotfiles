@@ -946,6 +946,19 @@ def check_gh_skill(cmd: str, cwd: str) -> str | None:
     return None
 
 
+def check_npx_skills(cmd: str, cwd: str) -> str | None:
+    """npx skills add（vercel の skills CLI。README によく書かれている）。bunx・pnpm dlx も同じ。"""
+    for c in commands(cmd, cwd, "npx", "bunx", "pnpx", "pnpm"):
+        w = [x for x in c.words[1:] if not x.startswith("-")]
+        if c.name == "pnpm":
+            if w[:1] != ["dlx"]:
+                continue
+            w = w[1:]
+        if w[:1] and (w[0] == "skills" or w[0].startswith("skills@")) and w[1:2] in (["add"], ["install"], ["i"]):
+            return f"npx skills add で直接入れない。{SKILL_ROUTE}。"
+    return None
+
+
 def check_plugin(cmd: str, cwd: str) -> str | None:
     """claude plugin install・claude plugin marketplace add。"""
     for c in commands(cmd, cwd, "claude"):
@@ -1628,7 +1641,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         if r:
             return "deny", r, "secret"
         for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd)),
-                        ("skill", check_gh_skill(cmd, cwd))):
+                        ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
         asks = [(k, r) for k, r in (("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd)),

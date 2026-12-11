@@ -206,6 +206,16 @@ class SkillInstall(unittest.TestCase):
             self.assertEqual(r[0], "deny", c)
             self.assertIn("setup-agent-skills.sh", r[1], c)
 
+    def test_npx_skills(self):
+        # README によく書かれている vercel の skills CLI も、skills.txt を通らない
+        for c in ("npx skills add o/r", "npx -y skills add o/r --skill s -g", "npx skills@latest add o/r",
+                  "bunx skills add o/r", "pnpm dlx skills add o/r"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "deny", c)
+            self.assertIn("setup-agent-skills.sh", r[1], c)
+        for c in ("npx skills find terraform", "npx skills list", "npx prettier --write skills"):
+            self.assertIsNone(self.judge(c), c)
+
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい
         for c in ("gh skill install o/r s --dir /private/tmp/claude-501/x/scratchpad/s", "gh skill install o/r s --dir=/tmp/s",

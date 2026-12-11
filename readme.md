@@ -484,7 +484,7 @@ git push
     点数が 50 を超えたら（`skillspector` の終了コード 1）・調べられなかったら入れない。
     指摘を読んで入れてよいと決めたら、`SKILL_SCAN_ALLOW="<名前>" ./setup-agent-skills.sh` で入れる。
     `skillspector` がなければ入れずに飛ばす（新しい Mac では `brew bundle` のあとに実行し直す）。
-    Claude が `claude plugin install` や `gh skill install` で直接入れようとしたら、`claude/hooks/guard.py` が止めるか聞く。
+    Claude が `claude plugin install`・`gh skill install`・`npx skills add` で直接入れようとしたら、`claude/hooks/guard.py` が止めるか聞く。
     `gh skill` には lockfile も削除コマンドもない。消すときは `claude/skills.txt` の行と `~/.claude/skills/<名前>` を手で消す。
     `gh skill` はまだ preview なので、使い方が変わることがある。
   - 自作の skill: [QwerTayu/personal-agent-skills](https://github.com/QwerTayu/personal-agent-skills)（public）に置く。
