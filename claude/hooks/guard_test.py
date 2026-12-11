@@ -443,6 +443,13 @@ class PersonalPush(unittest.TestCase):
         self.git("commit", "-qm", "merge side")
         self.assertEqual(self.judge("git push")[0], "ask")
 
+    def test_tag_refspec_asks(self):
+        # レビュー R3：main:refs/tags/v9 のように、送り先にタグを書くと GitHub にタグができる
+        self.commit("b.txt", "hello\n", "add b")
+        for cmd in ("git push origin main:refs/tags/v9", "git push origin HEAD:refs/tags/release",
+                    "git push origin main:refs/notes/x", "git push origin refs/heads/main:refs/heads/main"):
+            self.assertNotEqual(self.judge(cmd)[0], "allow", cmd)
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")

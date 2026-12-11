@@ -1432,6 +1432,8 @@ def personal_push(sh: Shell, c: Cmd) -> tuple[str, str, list] | None:
         if spec.startswith("+") or "$" in spec:
             return None
         src, _, dst = spec.partition(":")
+        if src.startswith("refs/") or dst.startswith("refs/"):
+            return None  # refs/tags/ などへ送る形（タグを作る）や、書き方の決まらない形は、今までどおり聞く
         src = current if src == "HEAD" else src
         dst = re.sub("^refs/heads/", "", dst or src)
         dst = current if dst == "HEAD" else dst
