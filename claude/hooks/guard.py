@@ -950,7 +950,7 @@ def check_gh_skill_update(cmd: str, cwd: str) -> str | None:
     """gh skill update で、~/.claude/skills の中身を書き換えるもの（--dry-run と、一時の場所の --dir は除く）。"""
     for c in commands(cmd, cwd, "gh"):
         pick, args, _ = gh_parts(c)
-        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["update"]:
+        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["update"] or {"--help", "-h"} & set(args):
             continue
         if flag(args + ["true"], "--dry-run") not in (None, "false") or "--dry-run" in args:
             continue
@@ -1018,6 +1018,8 @@ def check_plugin(cmd: str, cwd: str) -> str | None:
         i = next((k for k, x in enumerate(c.words[1:], 1) if x in ("plugin", "plugins")), None)
         if i is None:
             continue
+        if {"--help", "-h"} & set(c.words[i:]):
+            continue  # 使い方を見るだけ
         w = [x for x in c.words[i:] if not x.startswith("-")]
         sub = w[:3] if w[1:3] == ["marketplace", "add"] else w[:2]
         # update も、調べていない中身が入る（enable は入れたものを戻すだけで、中身は install のときに聞いている）

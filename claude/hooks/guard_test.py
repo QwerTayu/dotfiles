@@ -194,7 +194,8 @@ class SkillInstall(unittest.TestCase):
             self.assertRegex(r[1], r"（plugins? (install|i|update|marketplace add)", c)
 
     def test_plugin_ok(self):
-        for c in ("claude plugin enable foo@bar", "claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
+        for c in ("claude plugin enable foo@bar", "claude plugin update --help", "claude plugin install -h",
+                  "claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
                   "claude plugin list", "echo claude plugin install x"):
             self.assertIsNone(self.judge(c), c)
 
@@ -224,7 +225,8 @@ class SkillInstall(unittest.TestCase):
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("skillspector scan", r[1], c)
-        for c in ("gh skill update --all --dry-run", "gh skill update --dry-run=true", "gh skill update foo --dir /tmp/s"):
+        for c in ("gh skill update --all --dry-run", "gh skill update --dry-run=true", "gh skill update foo --dir /tmp/s",
+                  "gh skill update --help", "gh skill update -h"):
             self.assertIsNone(self.judge(c), c)
 
     def test_copy_into_skills(self):
