@@ -1395,7 +1395,7 @@ def scan_push(path: str, base: str, src: str, patterns: list | None, binaries: b
     当たった文字そのものは返さない（確認の画面と記録に残さない）。"""
     # メッセージ・作者・コミッターは、差分と別に取る。メッセージに「diff --git 」の行があっても、差分と取り違えない（レビュー R8）
     meta = git_out(path, "log", "--no-color", "--format=%an <%ae>%n%cn <%ce>%n%B", f"{base}..{src}")
-    text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--diff-merges=first-parent", "--no-color", "--no-ext-diff",
+    text = git_out(path, "-c", "core.quotePath=false", "log", "-p", "--remerge-diff", "--no-color", "--no-ext-diff",
                    "--format=@@commit %h", f"{base}..{src}")
     if text is None or meta is None:
         return ["送るコミットを読み取れない"]

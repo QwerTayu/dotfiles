@@ -514,6 +514,16 @@ class PersonalPush(unittest.TestCase):
         finally:
             guard.TRUSTED_PUSH = saved
 
+    def test_merge_from_remote_allowed(self):
+        # 確かめ役の指摘：リモートにもうある変更を取り込んだだけのマージで、その中身に当たって聞いていた
+        self.git("switch", "-q", "-c", "up")
+        self.commit("u.txt", "see /Users/someone/x\n", "up")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("switch", "-q", "main")
+        self.commit("b.txt", "hello\n", "add b")
+        self.git("merge", "-q", "--no-edit", "origin/main")
+        self.assertEqual(self.judge("git push")[0], "allow")
+
     def test_missing_list_asks(self):
         guard.scan_patterns = lambda: None
         self.commit("b.txt", "hello\n", "add b")
