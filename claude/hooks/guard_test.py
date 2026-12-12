@@ -185,14 +185,17 @@ class SkillInstall(unittest.TestCase):
         for c in ("claude plugin marketplace add lemomo-ai/lemo-opuscar", "claude plugin install lemo-opuscar@lemolab",
                   "claude plugins i foo@bar", "cd ~/dotfiles && claude plugin install --scope user foo@bar",
                   # claude のグローバルのフラグ（値を取るものも）が前にあっても見る
-                  "claude --settings x.json plugin install foo@bar", "claude --debug plugin install foo@bar"):
+                  "claude --settings x.json plugin install foo@bar", "claude --debug plugin install foo@bar",
+                  # 更新するのも、調べていない中身が入る
+                  "claude plugin update foo@bar"):
             r = self.judge(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("skills.txt", r[1], c)
-            self.assertRegex(r[1], r"（plugins? (install|i|marketplace add)", c)
+            self.assertRegex(r[1], r"（plugins? (install|i|update|marketplace add)", c)
 
     def test_plugin_ok(self):
-        for c in ("claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
+        for c in ("claude plugin enable foo@bar", "claude plugin update --help", "claude plugin install -h",
+                  "claude plugin uninstall lemo-opuscar@lemolab", "claude plugin marketplace remove lemolab",
                   "claude plugin list", "echo claude plugin install x"):
             self.assertIsNone(self.judge(c), c)
 
@@ -215,6 +218,61 @@ class SkillInstall(unittest.TestCase):
             self.assertIn("setup-agent-skills.sh", r[1], c)
         for c in ("npx skills find terraform", "npx skills list", "npx prettier --write skills"):
             self.assertIsNone(self.judge(c), c)
+
+    def test_gh_skill_update(self):
+        # 更新した中身は、SkillSpector で調べ直されない
+        for c in ("gh skill update --all", "gh skill update foo --force", "gh skills update --unpin --all", "gh skill update"):
+            r = self.judge(c)
+            self.assertEqual(r[0], "ask", c)
+            self.assertIn("skillspector scan", r[1], c)
+        for c in ("gh skill update --all --dry-run", "gh skill update --dry-run=true", "gh skill update foo --dir /tmp/s",
+                  "gh skill update --help", "gh skill update -h"):
+            self.assertIsNone(self.judge(c), c)
+
+    def test_copy_into_skills(self):
+        # skills.txt を通らずに、~/.claude/skills へ直接置く形
+        for c in ("git clone https://github.com/o/r ~/.claude/skills/r", "cd ~/.claude/skills && git clone https://github.com/o/r",
+                  "git -C ~/.claude/skills clone https://github.com/o/r.git",
+                  "git clone --shallow-exclude v1 https://github.com/o/r ~/.claude/skills/r",
+                  "gh repo clone o/r ~/.claude/skills/r", "cd ~/.claude/skills && gh repo clone o/r -- --depth 1", "cp -r /tmp/r/skills/foo ~/.claude/skills/",
+                  "mv /tmp/foo $HOME/.claude/skills/foo", "rsync -a /tmp/foo/ ~/.claude/skills/foo/",
+                  "cp -t ~/.claude/skills -r /tmp/foo", "ln -s ~/src/r/skills/foo ~/.claude/skills/foo",
+                  "cd ~/.claude/skills && ln -s /tmp/evil",
+                  # 置き先が ~/.claude で、元の名前が skills（README によくある形）
+                  "cp -r .claude/skills ~/.claude/", "cp -r /tmp/r/skills ~/.claude", "rsync -a /tmp/r/.claude/ ~/.claude/",
+                  # ln -s の相対パスは、リンクを置くフォルダから解決する（ここでは ~/.claude/skills/foo を指す壊れたリンク）
+                  "cd ~/Documents/personal/personal-agent-skills/skills && ln -sfn foo ~/.claude/skills/foo"):  # 置き先を書かなければ、今のフォルダに置く
+            r = self.judge(c)
+            self.assertEqual(r[0], "ask", c)
+            self.assertIn("setup-agent-skills.sh", r[1], c)
+        for c in ("git clone https://github.com/o/r /tmp/r", "gh repo clone o/r /tmp/r", "gh repo view o/r", "cp ~/.claude/skills/foo/SKILL.md /tmp/x",
+                  "ln -sfn ~/Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/foo",
+                  "ln -sfn ../../Documents/personal/personal-agent-skills/skills/foo ~/.claude/skills/zz-test-foo",
+                  # 非公開の自作 skill（そのリポジトリの CLAUDE.md の手順で、手でリンクする）
+                  "ln -sfn ~/Documents/personal/personal-agent-skills-private/skills/dream ~/.claude/skills/dream",
+                  'cd ~/Documents/personal/personal-agent-skills-private && ln -s "$PWD/skills/dream" ~/.claude/skills/dream',
+                  "cp /tmp/settings.json ~/.claude/", "rsync -a /tmp/r/hooks ~/.claude/",
+                  "ls ~/.claude/skills"):
+            self.assertIsNone(self.judge(c), c)
+
+    def test_copy_inside_skills_ok(self):
+        # ~/.claude/skills の中から中への写し・移し（新しく外から入れていない）
+        for c in ("cp ~/.claude/skills/hallmark/SKILL.md ~/.claude/skills/hallmark/SKILL.md.bak",
+                  "mv ~/.claude/skills/foo ~/.claude/skills/.trash/foo"):
+            self.assertIsNone(self.judge(c), c)
+        # 自作の skill へのリンクの先（実体は自作のリポジトリ）に書くのはよい
+        with tempfile.TemporaryDirectory() as d:
+            own, skills = os.path.join(d, "own", "skills"), os.path.join(d, "skills")
+            os.makedirs(os.path.join(own, "line-recap", "references"))
+            os.makedirs(skills)
+            os.symlink(os.path.join(own, "line-recap"), os.path.join(skills, "line-recap"))
+            saved = guard.SKILLS_DIR, guard.OWN_SKILLS
+            guard.SKILLS_DIR, guard.OWN_SKILLS = skills, (own, own + "-private")
+            try:
+                self.assertIsNone(self.judge(f"cp /tmp/new.md {skills}/line-recap/references/new.md"))
+                self.assertEqual(self.judge(f"cp -r /tmp/evil {skills}/evil")[0], "ask")
+            finally:
+                guard.SKILLS_DIR, guard.OWN_SKILLS = saved
 
     def test_gh_skill_ok(self):
         # 中身を見る・調べるために一時の場所へ入れるのはよい

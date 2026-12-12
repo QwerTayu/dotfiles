@@ -660,9 +660,9 @@ class Shell:
             pos = positional(args, "b", ("--initial-branch", "--template", "--separate-git-dir", "--object-format"))
             r.created.add(at(pos[0]) if pos else path)
         elif sub == "clone":
-            pos = positional(args, "bocuj", ("--branch", "--origin", "--depth", "--config", "--reference", "--template", "--jobs", "--filter"))
+            pos = clone_positional(args)
             if pos:
-                d = at(pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/"))))
+                d = at(clone_dest(pos))
                 r.created.add(d)
                 r.remotes.append((d, "origin", at(pos[0]) if is_local(pos[0]) else pos[0]))
             r.tainted = r.tainted or "-o" in args or "--origin" in args or "-c" in args or "--config" in args
@@ -699,6 +699,22 @@ def parse(cmd: str, cwd: str) -> Shell | None:
 def commands(cmd: str, cwd: str, *names: str) -> list[Cmd]:
     sh = parse(cmd, cwd)
     return [c for c in (sh.cmds if sh else []) if not names or c.name in names]
+
+
+# git clone の、値を取るオプション（git_effects と check_copy_skill で使う。git 2.54 の help）
+CLONE_VALUES = ("--branch", "--origin", "--depth", "--config", "--reference", "--reference-if-able", "--template",
+                "--separate-git-dir", "--jobs", "--filter", "--upload-pack", "--shallow-since", "--shallow-exclude",
+                "--bundle-uri", "--server-option", "--revision", "--ref-format")
+
+
+def clone_positional(args: list[str]) -> list[str]:
+    """git clone の位置引数（リポジトリ、置き先）。"""
+    return positional(args, "bocuj", CLONE_VALUES)
+
+
+def clone_dest(pos: list[str]) -> str:
+    """git clone の置き先。書かなければ、リポジトリの名前から .git を外したもの。"""
+    return pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/")))
 
 
 def git_parts(c: Cmd) -> tuple[str, str, list[str], list[str]]:
@@ -946,6 +962,98 @@ def check_gh_skill(cmd: str, cwd: str) -> str | None:
     return None
 
 
+def check_gh_skill_update(cmd: str, cwd: str) -> str | None:
+    """gh skill update で、~/.claude/skills の中身を書き換えるもの（--dry-run と、一時の場所の --dir は除く）。"""
+    for c in commands(cmd, cwd, "gh"):
+        pick, args, _ = gh_parts(c)
+        if pick[:1] not in (["skill"], ["skills"]) or pick[1:2] != ["update"] or {"--help", "-h"} & set(args):
+            continue
+        if flag(args + ["true"], "--dry-run") not in (None, "false") or "--dry-run" in args:
+            continue
+        d = flag(args, "--dir")
+        if d and in_temp(os.path.normpath(os.path.join(c.cwd, d))):
+            continue
+        return ("gh skill update は、更新した中身を SkillSpector で調べ直さない。先に --dry-run で何が変わるかを見て、"
+                "更新したら、その skill に skillspector scan --no-llm ~/.claude/skills/<名前> をかけ、結果をユーザーに見せる。"
+                "--unpin で固定を外すと、claude/skills.txt の版とずれる。")
+    return None
+
+
+SKILLS_DIR = os.path.expanduser("~/.claude/skills")
+# 自作の skill。公開のものは setup-agent-skills.sh が、非公開のものはそのリポジトリの CLAUDE.md の手順で手でリンクする
+OWN_SKILLS = tuple(os.path.expanduser(f"~/Documents/personal/{r}/skills") for r in ("personal-agent-skills", "personal-agent-skills-private"))
+
+
+def in_own_skill(path: str) -> bool:
+    """path（まだなくてよい）の、今あるところまでのリンクをたどった先が、自作の skill のリポジトリの中か。"""
+    head, tail = path, ""
+    while head != os.path.dirname(head) and not os.path.exists(head):
+        head, tail = os.path.dirname(head), os.path.join(os.path.basename(head), tail)
+    real = os.path.join(os.path.realpath(head), tail)
+    return any(real.startswith(os.path.realpath(o) + os.sep) for o in OWN_SKILLS)
+
+
+def check_copy_skill(cmd: str, cwd: str) -> str | None:
+    """git clone・gh repo clone・cp・mv・rsync・ln で、~/.claude/skills の中へ直接置くもの（自作の skill へのリンクは除く）。"""
+    at = lambda c, base, a: os.path.normpath(os.path.join(base, os.path.expanduser(a)))
+    inside = lambda p: p == SKILLS_DIR or p.startswith(SKILLS_DIR + os.sep)
+    for c in commands(cmd, cwd, "git", "gh", "cp", "mv", "rsync", "ln"):
+        if c.name == "gh":
+            pick, args, _ = gh_parts(c)
+            if pick[:2] != ["repo", "clone"]:
+                continue
+            pos = positional(args[:args.index("--")] if "--" in args else args)  # -- の後ろは git clone のオプション
+            if not pos:
+                continue
+            base, dest, srcs = c.cwd, pos[1] if len(pos) > 1 else os.path.basename(pos[0].rstrip("/")).removesuffix(".git"), []
+        elif c.name == "git":
+            base, sub, args, _ = git_parts(c)
+            if sub != "clone":
+                continue
+            pos = clone_positional(args)
+            if not pos:
+                continue
+            dest = clone_dest(pos)
+            srcs = []
+        else:
+            base, args = c.cwd, c.words[1:]
+            pos = positional(args, "tSe" if c.name != "ln" else "t", ("--target-directory", "--suffix", "--rsh"))
+            dest = flag(args, "-t", "--target-directory") or (pos[-1] if len(pos) > 1 else None)
+            if c.name == "ln" and len(pos) == 1 and not dest:
+                dest = "."  # ln は、置き先を書かなければ今のフォルダに置く
+            srcs = [a for a in pos if a != dest]
+            if not dest:
+                continue
+        if "$" in dest:
+            continue
+        # 置き先がフォルダなら、元はその中に元の名前で入る（cp -r /tmp/r/skills ~/.claude）。
+        # rsync で元が / で終わるなら、元の中身が置き先に入る（rsync -a /tmp/r/.claude/ ~/.claude/）
+        d = at(c, base, dest)
+        targets = [d]
+        for x in srcs:
+            if c.name == "rsync" and x.endswith("/"):
+                targets += [SKILLS_DIR] if SKILLS_DIR.startswith(d + os.sep) else []
+            elif "$" not in x:
+                targets.append(os.path.join(d, os.path.basename(x.rstrip("/"))))
+        if not any(inside(p) for p in targets):
+            continue
+        if in_own_skill(at(c, base, dest)):
+            continue  # 自作の skill へのリンクの先（実体は自作のリポジトリ）に書く
+        if c.name in ("cp", "mv", "rsync") and srcs and all("$" not in x and inside(at(c, base, x)) for x in srcs):
+            continue  # ~/.claude/skills の中から中へ（バックアップ・片付け）。外から新しく入れていない
+        if c.name == "ln" and srcs:
+            # ln -s の相対パスは、リンクを置くフォルダから解決される（置き先が今あるフォルダなら、その中に置く）
+            d = at(c, base, dest)
+            link_dir = d if dest.endswith("/") or (os.path.isdir(d) and not os.path.islink(d)) else os.path.dirname(d)
+            src_base = link_dir if has_flag(c.words[1:], "s", "--symbolic") else base
+            if all(at(c, src_base, s).startswith(tuple(o + os.sep for o in OWN_SKILLS)) for s in srcs):
+                continue  # 自作の skill へのリンク
+        return (f"~/.claude/skills に直接置かない（{c.name}）。他人の skill なら、{SKILL_ROUTE}。"
+                f"自作の skill なら、{OWN_SKILLS[0]} に置いて ./setup-agent-skills.sh でリンクする"
+                f"（非公開のものは {OWN_SKILLS[1]} に置き、ln -s でリンクする）。")
+    return None
+
+
 def check_npx_skills(cmd: str, cwd: str) -> str | None:
     """npx skills add（vercel の skills CLI。README によく書かれている）。bunx・pnpm dlx も同じ。"""
     for c in commands(cmd, cwd, "npx", "bunx", "pnpx", "pnpm"):
@@ -960,16 +1068,19 @@ def check_npx_skills(cmd: str, cwd: str) -> str | None:
 
 
 def check_plugin(cmd: str, cwd: str) -> str | None:
-    """claude plugin install・claude plugin marketplace add。"""
+    """claude plugin install・update・claude plugin marketplace add。"""
     for c in commands(cmd, cwd, "claude"):
         # 前にグローバルのフラグ（--settings x.json など、値を取るものも）があるので、plugin の語から後ろを見る
         i = next((k for k, x in enumerate(c.words[1:], 1) if x in ("plugin", "plugins")), None)
         if i is None:
             continue
+        if {"--help", "-h"} & set(c.words[i:]):
+            continue  # 使い方を見るだけ
         w = [x for x in c.words[i:] if not x.startswith("-")]
         sub = w[:3] if w[1:3] == ["marketplace", "add"] else w[:2]
-        if w[1:2] in (["install"], ["i"]) or w[1:3] == ["marketplace", "add"]:
-            return (f"他人の plugin を入れる（{' '.join(sub)}）。skill だけなら plugin でなく、{SKILL_ROUTE}。"
+        # update も、調べていない中身が入る（enable は入れたものを戻すだけで、中身は install のときに聞いている）
+        if w[1:2] in (["install"], ["i"], ["update"]) or w[1:3] == ["marketplace", "add"]:
+            return (f"他人の plugin を入れる・更新する（{' '.join(sub)}）。skill だけなら plugin でなく、{SKILL_ROUTE}。"
                     "hooks などがあって plugin でしか入れられないなら、先に clone して skillspector scan --no-llm をかけ、結果をユーザーに見せる。")
     return None
 
@@ -2115,7 +2226,8 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         pp = judge_personal_push(cmd, cwd)
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
-        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
+        asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("skill", check_gh_skill_update(cmd, cwd) or check_copy_skill(cmd, cwd)),
+                                    ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks += [("scan", pp[1])] if pp else []
