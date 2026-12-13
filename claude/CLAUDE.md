@@ -12,6 +12,11 @@
 - 名前とメールアドレスは Personal（QwerTayu）、Organization ともに共通。
 - `gh pr create` で PR を作るときは、ほかに指示がなければ `--assignee @me` を付けて自分（QwerTayu）を assign する。
 
+# CLAUDE.md と AGENTS.md
+
+- リポジトリやフォルダに CLAUDE.md を新しく作るときは、中身を `@AGENTS.md` の 1 行だけにし、決まりは AGENTS.md に書く。Claude 以外のエージェント（Codex・agy など）も同じ決まりを読めるようにするため。
+- すでに AGENTS.md があれば、そこに書き足す。CLAUDE.md だけがあるところに書き足すときは、AGENTS.md に移してよいかをユーザーに聞く。
+
 # Python
 
 - Python は uv で管理する。`python3` は uv の Python（`~/.local/bin/python3`）で、Homebrew の Python は入れない。更新は `uv python upgrade`。
