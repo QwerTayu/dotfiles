@@ -26,9 +26,10 @@
 
 - ターミナルは Herdr アプリ（herdr-core の上で動く）を使う。herdr の TUI は 2026-11-26 にやめた（TUI のころの dotfiles は、ブランチ `herdr-tui` に残してある）。画面（space・タブ・layout・mod）は skill `herdr-app`、ターミナルと agent は skill `herdr-core`（`hc`）に従う。
 - Herdr の端末で `~/Documents` の下が「Operation not permitted」になったら（権限が外れた）、直す前に tccd のログを取る。原因を追うため（`~/Documents/task-management-data/knowledge/herdr-full-disk-access.md`）。
-  1. `mkdir -p ~/Library/Logs/herdr-tcc` のあと、`log stream --level debug --style compact --predicate 'process == "tccd" OR (process == "kernel" AND eventMessage CONTAINS "System Policy")' > ~/Library/Logs/herdr-tcc/$(date +%Y%m%d-%H%M).log` を裏で（`run_in_background`）流す。
-  2. `ls ~/Documents/task-management-data` を打って拒否させ、`pkill -f 'log stream --level debug'` で止める。
-  3. ログの `herdr` と `deny` の行から、誰を責任者と見て何を返したかをユーザーに伝える。そのあとで、フルディスクアクセスのオフ・オンで直してもらう。読めるようになったら、分かったことを上の knowledge に足す。
+  1. まず、さかのぼって残す。`mkdir -p ~/Library/Logs/herdr-tcc` のあと、`log show --last 3d --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS "System Policy" AND eventMessage CONTAINS "/Users/icoca/Documents"' | sed -n 2p` で最初の拒否の時刻を出す。その 1 時間前から 10 分後までを `log show --start ... --end ... --style compact --predicate 'process == "tccd" OR (process == "kernel" AND eventMessage CONTAINS "System Policy")'` で `~/Library/Logs/herdr-tcc/first-<日時>.log` に保存する。tccd の記録は 1〜2 日で消えるので、気づいたらすぐ取る。
+  2. 続けて、`log stream --level debug --style compact --predicate 'process == "tccd" OR (process == "kernel" AND eventMessage CONTAINS "System Policy")' > ~/Library/Logs/herdr-tcc/$(date +%Y%m%d-%H%M).log` を裏で（`run_in_background`）流す。
+  3. `ls ~/Documents/task-management-data` を打って拒否させ、`pkill -f 'log stream --level debug'` で止める。
+  4. 2 つのログの `herdr` と `deny` の行から、誰を責任者と見て何を返したかをユーザーに伝える。そのあとで、フルディスクアクセスのオフ・オンで直してもらう。読めるようになったら、分かったことを上の knowledge に足す。
 - space を作る・並べ替える前に、`~/dotfiles/herdr/readme.md` を読む。名前の付け方、グループの表し方（見出しの space）、並べ替え方が書いてある。
 - ブランチを切るときは、main のチェックアウトで `git switch -c` せず、`git worktree add ~/.herdr/worktrees/<repo>/<branch> -b <branch> origin/main` で worktree を切り、`herdr-app do space.new --name <短い名前> --folder <worktree> --focus false` で space にする。
 - `hc` を打つ前に、core が動いているかを `ps -axo command | grep -q '[h]erdr-core hold'` で確かめる（アプリの中では `pgrep` が core を見つけられない）。止まっていたら自分では起動せず、ユーザーに Herdr アプリを開いてもらう（claude の中から起動した core は claude の環境変数を持ち、アプリで開く claude の会話が保存されなくなる）。
