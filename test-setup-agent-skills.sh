@@ -60,4 +60,23 @@ installed two; check "SKILL_SCAN_ALLOW で入る" $?
 run FAIL_REPO=b/two
 installed one && ! installed two && installed three && [[ "$out" == *"two (入れられなかった"* ]]; check "gh が失敗しても残りを続ける" $?
 
+# dotfiles-private の一覧も読む。公開の一覧の末尾に改行がなくても、2 つの一覧の行がつながらない
+run_private() {
+  local case_dir="$TMP/case$((++n))"
+  mkdir -p "$case_dir/home" "$case_dir/repo/claude" "$case_dir/private/claude"
+  cp "$SRC" "$case_dir/repo/"
+  printf '%s' "a/one skills/one" >"$case_dir/repo/claude/skills.txt"
+  printf '%s\n' "# 非公開の一覧" "org/lab four" >"$case_dir/private/claude/skills.txt"
+  HOME_DIR="$case_dir/home"
+  out=$(env -i HOME="$HOME_DIR" PATH="$TMP/bin:/usr/bin:/bin" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 DOTFILES_PRIVATE="$case_dir/private" \
+        /bin/bash "$case_dir/repo/setup-agent-skills.sh" 2>&1)
+  rc=$?
+}
+run_private
+installed one && installed four && [ "$rc" -eq 0 ]; check "dotfiles-private の一覧も読む" $?
+
+# dotfiles-private がなくても、公開の一覧だけで動く（run は DOTFILES_PRIVATE を渡さず、HOME に dotfiles-private がない）
+run
+installed one && [ "$rc" -eq 0 ]; check "dotfiles-private がなくても動く" $?
+
 [ "$failures" -eq 0 ] && echo "全部通った" || { echo "$failures 件失敗"; exit 1; }

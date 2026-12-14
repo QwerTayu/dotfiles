@@ -23,13 +23,18 @@ if command -v hc >/dev/null 2>&1; then
   write_skill herdr-core "Run and control persistent terminals and coding agents with hc (herdr-core), the core behind the Herdr app: run, ls, get, read, send, wait, keys, attach. Use when the user mentions hc, herdr-core or the Herdr app's terminals and agents." hc --skill
 fi
 
-# 他人の skill: claude/skills.txt の各行を gh skill install で入れる
+# 他人の skill: claude/skills.txt（と dotfiles-private の claude/skills.txt）の各行を gh skill install で入れる
 # 入れる前に、一時フォルダに入れて SkillSpector（skillspector scan --no-llm）で調べる。
 # 点数が 50 を超えたら（終了コード 1）・調べられなかったら（2）入れない。中身を読んで入れてよいと決めたら、
 # SKILL_SCAN_ALLOW="<名前> ..." を付けて実行し直す（2026-12-11）
 # --dir で入れたものは、--agent claude-code --scope user で入れたものと中身が同じ（frontmatter の metadata も同じ）
-list="$DOTFILES/claude/skills.txt"
-if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
+# 非公開のリポジトリ（研究室の Organization など）の skill は、名前を公開しないよう ~/dotfiles-private/claude/skills.txt に書く。
+# 書き方は同じで、あれば続けて読む（2026-12-14）
+lists=""
+for f in "$DOTFILES/claude/skills.txt" "${DOTFILES_PRIVATE:-$HOME/dotfiles-private}/claude/skills.txt"; do
+  [ -f "$f" ] && lists="$lists $f"
+done
+if [ -n "$lists" ] && command -v gh >/dev/null 2>&1; then
   tmp="$(mktemp -d)"
   trap 'rc=$?; rm -rf "$tmp"; exit $rc' EXIT  # bash 3.2 では、trap の終了コードが元の失敗を上書きするので残す
   while read -r repo path pin _; do
@@ -59,7 +64,7 @@ if [ -f "$list" ] && command -v gh >/dev/null 2>&1; then
     fi
     mv "$tmp/$name" "$SKILLS/$name"
     echo "skill: $name (${repo}、skillspector の終了コード ${status})"
-  done < "$list"
+  done < <(awk 1 $lists)  # awk 1 は、末尾に改行のないファイルにも改行を足して、次のファイルの 1 行目とつながらないようにする。パスに空白はない前提
 fi
 
 # 自作の skill: 自分のリポジトリを clone して、skills/<名前>/ を ~/.claude/skills/<名前> にリンクする
