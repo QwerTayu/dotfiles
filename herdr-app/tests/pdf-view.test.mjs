@@ -212,3 +212,53 @@ test("JPEG にしても 16MiB を超えるページは、縦横を縮めて収�
   assert.match(v.pngs[1], /p-2\.jpg$/);
   assert.equal(v.error, null);
 });
+
+// ダイアログ（props.overlay）で開いた pdf-view を、窓の大きさ（winW×winH）にする
+async function openDialog(file, pdfs, [winW, winH] = [1600, 1000]) {
+  reset(handler(pdfs), { file, overlay: "ov1" });
+  const v = new PdfView();
+  v.init({}, makeCx());
+  await tick();
+  v.width = winW;
+  v.height = winH;
+  return v;
+}
+const ROOM_H = 1000 - 40 * 2 - 34; // 窓の高さから、上下のあきと見出しを引いた高さ
+
+test("ダイアログの Scroll では、1 ページ全体が窓の高さに収まる幅にし、カードの幅をページに合わせる", async () => {
+  // 窓の 85% の横長のダイアログで、縦長のページの左右に大きな余白が出ていた
+  const v = await openDialog("/d/a.pdf", { "/d/a.pdf": a4(3) });
+  assert.equal(v.mode, "scroll");
+  assert.equal(v.pageHeight(0), ROOM_H, "1 ページ目の高さが、窓の高さいっぱいでない");
+  const w = v.scrollWidth(0);
+  assert.equal(w, Math.round((ROOM_H * 595) / 842));
+  // 3 ページぶんは窓に収まらないので、カードの高さは窓いっぱいにして、続きはスクロールにする
+  const total = v.rowHeights().reduce((a, b) => a + b, 0);
+  assert.deepEqual(v.card(w, total), [Math.max(w, 600), 34 + ROOM_H]);
+  v.render(makeCx());
+});
+
+test("ダイアログの Scroll で 1 ページだけの PDF は、カードの高さもページに合わせる", async () => {
+  const v = await openDialog("/d/one.pdf", { "/d/one.pdf": [[842, 595]] }); // 横向きの A4
+  const w = v.scrollWidth(0), total = v.rowHeights().reduce((a, b) => a + b, 0);
+  assert.equal(total, v.pageHeight(0), "上下に余白が付いている");
+  assert.deepEqual(v.card(w, total), [w, 34 + v.pageHeight(0)]);
+});
+
+test("ダイアログの Pages では、カードをページとめくる欄にぴったり合わせる", async () => {
+  const v = await openDialog("/d/a.pdf", { "/d/a.pdf": a4(2) });
+  v.setMode("pages");
+  const [w, h] = v.pageSize();
+  assert.equal(h, ROOM_H - 34, "ページの高さが、窓からめくる欄を引いた高さいっぱいでない");
+  assert.deepEqual(v.card(w, h + 34), [Math.max(w, 600), 34 + ROOM_H]);
+  v.render(makeCx());
+});
+
+test("タブで開いたときは、今までどおり欄の幅に合わせて余白を付ける", async () => {
+  const { v } = await open("/d/a.pdf", { "/d/a.pdf": a4(2) });
+  v.width = 900;
+  v.height = 1000;
+  assert.equal(v.overlay, false);
+  assert.equal(v.scrollWidth(0), 900 - 20 * 2);
+  assert.equal(v.rowHeights()[0], v.pageHeight(0) + 14 + 20);
+});
