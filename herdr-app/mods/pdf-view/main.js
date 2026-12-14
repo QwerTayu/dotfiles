@@ -22,7 +22,12 @@ const MAX_SIDE = 4096;
 const CHUNK = 8; // 一度に描くページ数。描けたぶんから出す
 const HEADER_H = 34;
 const GAP = 14; // ページの間（px）
-const PAD = 20;
+const PAD = 20; // ページのまわりの余白（px）。タブで開いたときだけ
+// ダイアログ（open-choice の 1 番）では窓いっぱいを枠なしで受け取り、ページに合わせた大きさのカードを真ん中に描く（image-view と同じ）。
+// カードと窓の端のあき、見出しのボタンが収まるカードの最小の幅
+const MARGIN = 40, CARD_MIN_W = 600, CARD_MIN_H = 240;
+const NAV_H = 34; // Pages のときの、下のめくるボタンの欄
+const ERROR_H = 24; // 描き直しに失敗したときに見出しの下に出す知らせの高さ
 const ZOOM_MIN = 0.2, ZOOM_MAX = 6;
 // 開いている間、写したファイルを 1 時間ごとに touch する。開くたびに 1 日より古いキャッシュを消すので、
 // 1 日以上開いたままのペインのファイルが消されないようにする
@@ -293,10 +298,23 @@ export default class PdfView extends View {
     });
   }
 
-  // Scroll のとき: ページの幅（px）。1 = 欄の幅に合わせる（広い窓では 1100px まで）
+  // ダイアログで開いたか（窓いっぱいを受け取り、カードを自分で描く）
+  get overlay() { return Boolean(props()?.overlay); }
+  get pad() { return this.overlay ? 0 : PAD; }
+
+  // ページを置ける広さ [幅, 高さ]。タブではペインから見出しを引き、ダイアログでは窓からあきと見出しも引く
+  room() {
+    const edge = this.overlay ? MARGIN : 0;
+    return [Math.max(120, this.width - edge * 2), Math.max(60, this.height - edge * 2 - HEADER_H)];
+  }
+
+  // Scroll のとき: ページの幅（px）。1 = 欄の幅に合わせる（広い窓では 1100px まで）。
+  // ダイアログでは、最初のページ全体が窓の高さに収まる幅を 1 にする（カードをページの形にする）
   scrollWidth(i) {
-    const base = Math.max(120, Math.min(1100, this.width - PAD * 2)) * this.zoom;
-    const s0 = this.sizes[0] ?? { w: 595 };
+    const [aw, ah] = this.room();
+    const s0 = this.sizes[0] ?? { w: 595, h: 842 };
+    const limit = this.overlay ? Math.min(aw, (ah * s0.w) / s0.h) : aw - PAD * 2;
+    const base = Math.max(120, Math.min(1100, limit)) * this.zoom;
     // 幅の違うページ（横向きのページなど）は、最初のページとの比で広げる
     return Math.round(base * ((this.sizes[i]?.w ?? s0.w) / s0.w));
   }
@@ -310,7 +328,7 @@ export default class PdfView extends View {
   current() {
     if (this.mode === "pages" || !this.sizes.length) return this.page;
     const y = this.scroll.offset().y + 1;
-    let acc = PAD;
+    let acc = this.pad;
     for (let i = 0; i < this.sizes.length; i++) {
       acc += this.pageHeight(i) + GAP;
       if (acc > y + 40) return i;
@@ -336,6 +354,27 @@ export default class PdfView extends View {
     this.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.zoom * f));
   }
 
+  // ダイアログのカードの大きさ [幅, 高さ]。中身（w×h。見出しを除く）にぴったり合わせ、窓からはみ出す分はスクロールにする
+  card(w, h) {
+    const [aw, ah] = this.room();
+    return [Math.min(Math.max(w, CARD_MIN_W), aw), HEADER_H + Math.min(Math.max(h, CARD_MIN_H - HEADER_H), ah)];
+  }
+
+  // Scroll のときの、各ページの行の高さ（最初と最後の行に、上下の余白を足す）
+  rowHeights() {
+    const n = this.sizes.length, pad = this.pad;
+    return this.sizes.map((_, i) => this.pageHeight(i) + (i === n - 1 ? pad : GAP) + (i === 0 ? pad : 0));
+  }
+
+  // Pages のときの、今のページの大きさ [幅, 高さ]。ページ全体が欄に収まる大きさを 1 にする
+  pageSize() {
+    const [aw, ah] = this.room();
+    const pad = this.pad, s = this.sizes[this.page];
+    const fit = Math.min((aw - pad * 2) / s.w, (ah - pad * 2 - NAV_H) / s.h);
+    const w = Math.max(40, Math.round(s.w * fit * this.zoom));
+    return [w, Math.round((w * s.h) / s.w)];
+  }
+
   pageBox(i, w, h, t) {
     const png = this.pngs[i];
     return div().w(w).h(h).flex_none().bg("#ffffff").shadow_md()
@@ -350,10 +389,18 @@ export default class PdfView extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
     const n = this.sizes.length;
     const status = !n ? "" : this.rendering ? `rendering ${this.done}/${n}` : `${n} pages`;
-    const viewH = Math.max(60, this.height - HEADER_H);
+    const pad = this.pad;
+    const errorH = this.error && n ? ERROR_H : 0;
+    // 中身の大きさ（見出しを除く）。ダイアログでは、カードをこれに合わせる
+    let inner = [0, 0];
+    if (n && this.mode === "scroll") inner = [Math.max(...this.sizes.map((_, i) => this.scrollWidth(i))) + pad * 2, this.rowHeights().reduce((a, b) => a + b, 0)];
+    else if (n) { const [w, h] = this.pageSize(); inner = [w + pad * 2, h + pad * 2 + NAV_H]; }
+    const [cardW, cardH] = this.card(inner[0], inner[1] + errorH);
+    // ページの欄の大きさ。タブではペインいっぱい、ダイアログではカードから見出しと知らせを引いたもの
+    const [areaW, viewH] = this.overlay ? [cardW, cardH - HEADER_H - errorH] : [this.width, Math.max(60, this.height - HEADER_H)];
 
     const header = h_flex().h(HEADER_H).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome)
-      .child(div().flex_none().max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "PDF View"))
+      .child(div().flex_shrink_1().min_w(0).max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "PDF View"))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(this.file ? dirname(this.file) : ""))
       .when(n > 0, (el) => el
         .child(div().flex_none().text_size(11.5).text_color(t.dim).child(status))
@@ -378,12 +425,12 @@ export default class PdfView extends View {
       body = v_flex().flex_1().items_center().justify_center().text_color(t.muted).text_size(13).child("読み込み中…");
     } else if (this.mode === "scroll") {
       // 見えているページだけを画面に出す仮想リスト（PNG は build() が全ページ作る）。拡大して欄より広くなったら、リストごと横にスクロールする
-      const heights = this.sizes.map((_, i) => this.pageHeight(i) + GAP + (i === 0 ? PAD : 0) + (i === n - 1 ? PAD - GAP : 0));
-      const contentW = Math.max(this.width, Math.max(...this.sizes.map((_, i) => this.scrollWidth(i))) + PAD * 2);
+      const heights = this.rowHeights();
+      const contentW = Math.max(areaW, inner[0]);
       const list = v_virtual_list("pages", n, heights, (i) => `p${i}`, (range) => {
         const rows = [];
         for (let i = range.start; i < range.end; i++) {
-          rows.push(div().w(contentW).h(heights[i]).flex().justify_center().pt(i === 0 ? PAD : 0)
+          rows.push(div().w(contentW).h(heights[i]).flex().justify_center().pt(i === 0 ? pad : 0)
             .child(this.pageBox(i, this.scrollWidth(i), this.pageHeight(i), t)));
         }
         return rows;
@@ -393,26 +440,36 @@ export default class PdfView extends View {
         .child(Scrollbar.vertical("pages").absolute().inset_0());
     } else {
       // 1 ページずつ: ページ全体が欄に収まる大きさを 1 にする
-      const s = this.sizes[this.page];
-      const fit = Math.min((this.width - PAD * 2) / s.w, (viewH - PAD * 2 - 34) / s.h);
-      const w = Math.max(40, Math.round(s.w * fit * this.zoom)), h = Math.round((w * s.h) / s.w);
+      const [w, h] = this.pageSize();
       body = v_flex().flex_1().min_h(0)
         .child(div().id("page").flex_1().min_h(0).overflow_scroll()
-          .child(div().w(Math.max(w + PAD * 2, this.width)).h(Math.max(h + PAD * 2, viewH - 34)).flex().items_center().justify_center()
+          .child(div().w(Math.max(w + pad * 2, areaW)).h(Math.max(h + pad * 2, viewH - NAV_H)).flex().items_center().justify_center()
             .child(this.pageBox(this.page, w, h, t))))
-        .child(h_flex().h(34).flex_none().gap(10).items_center().justify_center().border_t(1).border_color(t.border)
+        .child(h_flex().h(NAV_H).flex_none().gap(10).items_center().justify_center().border_t(1).border_color(t.border)
           .child(button("prev", "←", () => this.go(this.page - 1)))
           .child(div().text_size(12).text_color(t.muted).child(`${this.page + 1} / ${n}`))
           .child(button("next", "→", () => this.go(this.page + 1))));
     }
 
-    return v_flex().id("root").size_full().bg(t.background).track_focus(this.handle)
+    const content = (el) => el.child(header)
+      // 描き直しに失敗したときは、前のページを出したまま、上に知らせる
+      .when(Boolean(errorH), (el) => el.child(div().h(ERROR_H).flex_none().px(12).flex().items_center().truncate().text_size(11.5).text_color(t.ansi1).bg(t.raised).child(this.error)))
+      .child(body);
+    // ダイアログでは、窓いっぱいの面の真ん中に、ページに合わせたカードを置く。カードの外を押したら閉じる。
+    // frame: "none" のダイアログは後ろを暗くしないので、半透明の黒を自分で敷く
+    const root = this.overlay
+      ? div().id("root").size_full().flex().items_center().justify_center().bg("#00000080")
+        .on_mouse_down("left", () => closeOverlay(props().overlay))
+        .child(content(v_flex().id("card").w(cardW).h(cardH).flex_none().bg(t.background).rounded(10).overflow_hidden()
+          .border(1).border_color(t.border).shadow_xl()
+          .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.stop_propagation(); })))
+      : content(v_flex().id("root").size_full().bg(t.background).on_mouse_down("left", () => this.handle.focus()));
+    return root.track_focus(this.handle)
       .on_size_change((size, cx) => {
         const z = settings().zoom || 1;
         const w = size.width / z, h = size.height / z;
         if (Math.abs(w - this.width) > 2 || Math.abs(h - this.height) > 2) { this.width = w; this.height = h; cx.notify(); }
       })
-      .on_mouse_down("left", () => this.handle.focus())
       .on_key_down((e, cx) => {
         if (e.modifiers.platform || e.modifiers.control || e.modifiers.alt || !n) return;
         const ch = e.key_char;
@@ -427,10 +484,6 @@ export default class PdfView extends View {
         else if (ch === "0") this.zoom = 1;
         else handled = false;
         if (handled) { cx.stop_propagation(); cx.notify(); }
-      })
-      .child(header)
-      // 描き直しに失敗したときは、前のページを出したまま、上に知らせる
-      .when(Boolean(this.error && n), (el) => el.child(div().flex_none().px(12).py(4).text_size(11.5).text_color(t.ansi1).bg(t.raised).child(this.error)))
-      .child(body);
+      });
   }
 }

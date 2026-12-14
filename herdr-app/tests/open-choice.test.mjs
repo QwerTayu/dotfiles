@@ -22,7 +22,9 @@ test("PDF は 3 択で、1 番で PDF View のダイアログを開いて自分�
   assert.equal(state.overlays[0][1].mod, "pdf-view");
   assert.deepEqual(state.overlays[0][1].props, { file: "/d/paper.pdf" });
   assert.deepEqual(state.overlays[1], ["close", "ov1"]);
-  assert.equal(state.overlays[0][1].width, 0.85, "PDF View は今までどおり窓の 85% で開く");
+  // PDF View も、窓いっぱいを枠なしで受け取り、ページの大きさのカードを自分で描く
+  assert.equal(state.overlays[0][1].frame, "none");
+  assert.equal(state.overlays[0][1].width, 1);
   assert.equal(state.log.length, 0, "open コマンドを走らせた");
   v.render(cx);
 });
