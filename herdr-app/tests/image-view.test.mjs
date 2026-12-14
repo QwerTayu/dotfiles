@@ -143,3 +143,47 @@ test("縦横がわからない 16MiB 超の画像も、形式を変えて小さ�
   assert.ok(!conv.includes("-Z"), "縦横がわからないのに -Z を付けた");
   assert.match(v.img.path, /-s0\.jpg$/);
 });
+
+// ダイアログ（props.overlay）で開いた image-view を、窓の大きさ（winW×winH）にする
+async function openDialog(px, [winW, winH] = [1600, 1000]) {
+  reset(handler({ files: ["a.png"], px }), { file: "/d/a.png", overlay: "ov1" });
+  const v = new ImageView();
+  v.init({}, makeCx());
+  await tick();
+  v.width = winW;
+  v.height = winH;
+  return v;
+}
+const shownSize = (v) => [Math.round(v.img.w * v.fitZoom()), Math.round(v.img.h * v.fitZoom())];
+
+test("ダイアログでは、カードを画像にぴったり合わせる（縦長の画像で横に余白を出さない）", async () => {
+  // 750x1334 のスクリーンショットが、窓の 85% の横長のダイアログの真ん中に小さく出ていた
+  const v = await openDialog([750, 1334]);
+  const [w, h] = shownSize(v);
+  assert.equal(h, 1000 - 40 * 2 - 34, "窓の高さいっぱいまで使っていない");
+  const [cw, ch] = v.card(w, h);
+  assert.equal(ch, 34 + h, "カードの高さが、見出しと画像の高さと違う");
+  assert.equal(cw, Math.max(w, 560), "カードの幅が、画像の幅（見出しが収まる最小の幅まで）と違う");
+  v.render(makeCx());
+});
+
+test("ダイアログでは、横長の画像も画像の大きさのカードにする", async () => {
+  const v = await openDialog([3000, 1000]);
+  const [w, h] = shownSize(v);
+  assert.equal(w, 1600 - 40 * 2);
+  assert.deepEqual(v.card(w, h), [w, 34 + h]);
+});
+
+test("ダイアログで拡大して窓からはみ出す分は、カードを窓に収めてスクロールにする", async () => {
+  const v = await openDialog([400, 300]);
+  assert.deepEqual(v.card(400, 300), [560, 34 + 300]);
+  assert.deepEqual(v.card(4000, 3000), [1600 - 80, 1000 - 80]);
+});
+
+test("タブで開いたときは、今までどおりペインいっぱいに余白を付けて収める", async () => {
+  const { v } = await open("/d/a.png", { files: ["a.png"], px: [750, 1334] });
+  v.width = 1600;
+  v.height = 1000;
+  assert.equal(v.overlay, false);
+  assert.equal(v.fitZoom(), (1000 - 34 - 16 * 2) / 1334);
+});

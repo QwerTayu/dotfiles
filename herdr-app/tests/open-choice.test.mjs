@@ -22,6 +22,7 @@ test("PDF は 3 択で、1 番で PDF View のダイアログを開いて自分�
   assert.equal(state.overlays[0][1].mod, "pdf-view");
   assert.deepEqual(state.overlays[0][1].props, { file: "/d/paper.pdf" });
   assert.deepEqual(state.overlays[1], ["close", "ov1"]);
+  assert.equal(state.overlays[0][1].width, 0.85, "PDF View は今までどおり窓の 85% で開く");
   assert.equal(state.log.length, 0, "open コマンドを走らせた");
   v.render(cx);
 });
@@ -30,6 +31,10 @@ test("画像の 1 番は Image View、2 番は既定のアプリ、3 番は Find
   let { v, cx } = dialog("/d/photo.HEIC");
   v.choose(1, cx);
   assert.equal(state.overlays[0][1].mod, "image-view");
+  // image-view は窓いっぱいを枠なしで受け取り、画像の大きさのカードを自分で描く
+  assert.equal(state.overlays[0][1].frame, "none");
+  assert.equal(state.overlays[0][1].width, 1);
+  assert.equal(state.overlays[0][1].height, 1);
   ({ v, cx } = dialog("/d/photo.png"));
   v.choose(2, cx);
   await tick();

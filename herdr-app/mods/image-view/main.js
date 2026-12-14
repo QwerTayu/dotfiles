@@ -20,7 +20,10 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
 // これより大きい画像は、表示用に小さくしたものを出す。倍率や見出しの大きさは、元の画像の大きさで数える
 const MAX_BYTES = 16 * 1024 * 1024 - 64 * 1024;
 const HEADER_H = 34;
-const PAD = 16; // 画像のまわりの余白（px）
+const PAD = 16; // 画像のまわりの余白（px）。タブで開いたときだけ
+// ダイアログ（open-choice の 1 番）では窓いっぱいを枠なしで受け取り、画像に合わせた大きさのカードを真ん中に描く。
+// カードと窓の端のあき、見出しのボタンが収まるカードの最小の幅
+const MARGIN = 40, CARD_MIN_W = 560, CARD_MIN_H = 240;
 const ZOOM_MIN = 0.05, ZOOM_MAX = 16;
 // 開いている間、写したファイルを 1 時間ごとに touch する。開くたびに 1 日より古いキャッシュを消すので、
 // 1 日以上開いたままのペインのファイルが消されないようにする
@@ -260,11 +263,26 @@ export default class ImageView extends View {
     if (next !== this.file) this.switchTo(next, cx);
   }
 
+  // ダイアログで開いたか（窓いっぱいを受け取り、カードを自分で描く）
+  get overlay() { return Boolean(props()?.overlay); }
+
+  // 画像を置ける広さ [幅, 高さ]。タブではペインから余白を引き、ダイアログでは窓からあきと見出しを引く
+  room() {
+    const [edge, pad] = this.overlay ? [MARGIN, 0] : [0, PAD];
+    return [Math.max(40, this.width - edge * 2 - pad * 2), Math.max(40, this.height - edge * 2 - HEADER_H - pad * 2)];
+  }
+
   // ペインに収める倍率（等倍より大きくはしない）
   fitZoom() {
     if (!this.img) return 1;
-    const aw = Math.max(40, this.width - PAD * 2), ah = Math.max(40, this.height - HEADER_H - PAD * 2);
+    const [aw, ah] = this.room();
     return Math.min(1, aw / this.img.w, ah / this.img.h);
+  }
+
+  // ダイアログのカードの大きさ [幅, 高さ]。画像（w×h）と見出しにぴったり合わせ、窓からはみ出す分はスクロールにする
+  card(w, h) {
+    const [aw, ah] = this.room();
+    return [Math.min(Math.max(w, CARD_MIN_W), aw), HEADER_H + Math.min(Math.max(h, CARD_MIN_H - HEADER_H), ah)];
   }
 
   zoomBy(f) {
@@ -283,7 +301,7 @@ export default class ImageView extends View {
     const info = this.img ? `${this.img.known ? `${this.img.w}×${this.img.h}` : "size ?"} · ${human(this.img.bytes)}${this.img.scaled ? " · 16MB を超えるので小さくして表示" : ""}` : "";
 
     const header = h_flex().h(HEADER_H).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome)
-      .child(div().flex_none().max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "Image View"))
+      .child(div().flex_shrink_1().min_w(0).max_w(320).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(this.file ? basename(this.file) : "Image View"))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(info))
       .when(this.siblings.length > 1, (el) => el
         .child(button("prev", "←", (cx) => this.step(-1, cx)))
@@ -300,6 +318,12 @@ export default class ImageView extends View {
       // ダイアログで開いたとき（open-choice の 1 番）は、閉じるボタンも出す（Esc でも閉じる）
       .when(Boolean(props()?.overlay), (el) => el.child(button("close", "×", () => closeOverlay(props().overlay))));
 
+    // 画像の欄の大きさ。タブではペインいっぱい、ダイアログではカード（画像に合わせる）から見出しを引いたもの
+    const shown = this.img && !this.error ? [Math.max(1, Math.round(this.img.w * zoom)), Math.max(1, Math.round(this.img.h * zoom))] : [0, 0];
+    const [cardW, cardH] = this.card(...shown);
+    const [areaW, areaH] = this.overlay ? [cardW, cardH - HEADER_H] : [this.width, Math.max(40, this.height - HEADER_H)];
+    const pad = this.overlay ? 0 : PAD;
+
     let body;
     if (!this.file) {
       body = v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.muted).text_size(13)
@@ -310,23 +334,33 @@ export default class ImageView extends View {
     } else if (!this.img) {
       body = v_flex().flex_1().items_center().justify_center().text_color(t.muted).text_size(13).child("読み込み中…");
     } else {
-      const w = Math.max(1, Math.round(this.img.w * zoom)), h = Math.max(1, Math.round(this.img.h * zoom));
-      const viewH = Math.max(40, this.height - HEADER_H);
+      const [w, h] = shown;
       // 画像が欄より小さいときは真ん中に置き、大きいときは縦横にスクロールする。
       // 中の箱を「画像と余白」か「欄」の大きいほうにして、その中で真ん中に置く（flex の真ん中寄せだけだと、はみ出した左上が切れる）
       body = div().id("scroll").flex_1().min_h(0).overflow_scroll()
-        .child(div().w(Math.max(w + PAD * 2, this.width)).h(Math.max(h + PAD * 2, viewH)).flex().items_center().justify_center()
+        .child(div().w(Math.max(w + pad * 2, areaW)).h(Math.max(h + pad * 2, areaH)).flex().items_center().justify_center()
           // 透過した画像が背景に溶けないよう、画像の後ろに少し明るい面を敷く
           .child(div().w(w).h(h).flex_none().bg(t.raised).child(image(this.img.path).w(w).h(h))));
     }
 
-    return v_flex().id("root").size_full().bg(t.background).track_focus(this.handle)
+    // ダイアログでは、窓いっぱいの透明な面の真ん中に、画像に合わせたカードを置く。カードの外を押したら閉じる
+    const root = this.overlay
+      // frame: "none" のダイアログは後ろを暗くしないので、半透明の黒を自分で敷く
+      ? div().id("root").size_full().flex().items_center().justify_center().bg("#00000080")
+        .on_mouse_down("left", () => closeOverlay(props().overlay))
+        .child(v_flex().id("card").w(cardW).h(cardH).flex_none().bg(t.background).rounded(10).overflow_hidden()
+          .border(1).border_color(t.border).shadow_xl()
+          .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.stop_propagation(); })
+          .child(header).child(body))
+      : v_flex().id("root").size_full().bg(t.background)
+        .on_mouse_down("left", () => this.handle.focus())
+        .child(header).child(body);
+    return root.track_focus(this.handle)
       .on_size_change((size, cx) => {
         const z = settings().zoom || 1;
         const w = size.width / z, h = size.height / z;
         if (Math.abs(w - this.width) > 2 || Math.abs(h - this.height) > 2) { this.width = w; this.height = h; cx.notify(); }
       })
-      .on_mouse_down("left", () => this.handle.focus())
       .on_scroll_wheel((e, cx) => {
         if (!e.modifiers.platform || !this.img || !e.delta.y) return;
         this.zoomBy(e.delta.y > 0 ? 1.1 : 1 / 1.1);
@@ -345,8 +379,6 @@ export default class ImageView extends View {
         else if (ch === "1") this.zoom = 1;
         else handled = false;
         if (handled) { cx.stop_propagation(); cx.notify(); }
-      })
-      .child(header)
-      .child(body);
+      });
   }
 }

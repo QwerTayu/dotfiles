@@ -9,9 +9,11 @@ import { props, exec, theme, closeOverlay, openOverlay } from "herdr";
 const basename = (p) => p.replace(/\/+$/, "").split("/").pop() || p;
 // Herdr のビュワーで見られるファイル（拡張子 -> mod と、選択肢に出す名前）。
 // 画像の拡張子は image-view の IMAGE_EXT と同じにする（mod どうしは import できない）。変えるときは両方直す（tests/open-choice.test.mjs が比べる）
+// size: ダイアログの開き方。image-view は窓いっぱいを枠なしで受け取り、画像の大きさのカードを自分で描く
+// （ダイアログを開いたあとで大きさを変える API がなく、窓の大きさも mod からは読めないため）
 const VIEWERS = [
-  { ext: /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i, mod: "image-view", name: "Image View" },
-  { ext: /\.pdf$/i, mod: "pdf-view", name: "PDF View" },
+  { ext: /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i, mod: "image-view", name: "Image View", size: { frame: "none", width: 1, height: 1 } },
+  { ext: /\.pdf$/i, mod: "pdf-view", name: "PDF View", size: { width: 0.85, height: 0.88 } },
 ];
 
 export default class OpenChoice extends View {
@@ -23,7 +25,7 @@ export default class OpenChoice extends View {
     this.busy = false; // open を走らせている間は、もう一度選ばせない（2 回押すと open と open -R が両方走る）
     const viewer = VIEWERS.find((v) => v.ext.test(this.path));
     this.options = [
-      ...(viewer ? [{ label: "View in Herdr", hint: viewer.name, viewer: viewer.mod }] : []),
+      ...(viewer ? [{ label: "View in Herdr", hint: viewer.name, viewer: viewer.mod, size: viewer.size }] : []),
       { label: "Open with the default app", hint: "open", args: [this.path] },
       { label: "Reveal in Finder", hint: "open -R", args: ["-R", this.path] },
     ];
@@ -40,7 +42,7 @@ export default class OpenChoice extends View {
     if (this.busy || !o) return;
     this.busy = true;
     if (o.viewer) {
-      openOverlay({ mod: o.viewer, props: { file: this.path }, kind: "dialog", width: 0.85, height: 0.88 });
+      openOverlay({ mod: o.viewer, props: { file: this.path }, kind: "dialog", ...o.size });
       closeOverlay(props().overlay);
       return;
     }
