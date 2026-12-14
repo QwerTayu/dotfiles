@@ -49,6 +49,8 @@ dotfiles/
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧（非公開のリポジトリのものは ~/dotfiles-private/claude/skills.txt）
 ├── antigravity/
 │   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path)。00-common と 40-records には agy 向けの読み替えを足し、50-worklog は本文を直接書く。Slack・pstack の決まりは読ませない。skill の一覧 `~/.gemini/config/skills.json` は dotfiles-private に置く）
+├── codex/
+│   └── AGENTS.md           → ~/.codex/AGENTS.md（Codex CLI に、Claude Code と同じ決まりを読ませる入口。読み込みの書き方がないので、最初に読むファイルを並べ、Codex 向けの読み替えを書く。config.toml は dotfiles-private に置く）
 ├── herdr/
 │   └── readme.md           Herdr アプリの space とタブの分け方（TUI のころの設定はブランチ herdr-tui に残してある）
 ├── herdr-app/
@@ -411,6 +413,7 @@ git push
 | Claude Code の skill（`~/.claude/skills/`） | 中身は管理しない。`setup-agent-skills.sh` と `claude/skills.txt` で入れ直す |
 | Antigravity CLI（agy）から読む skill の一覧（`~/.gemini/config/skills.json`） | dotfiles-private（非公開。外す skill の名前に非公開のものが入るため）。`~/.claude/skills` を読ませる |
 | Antigravity CLI（agy）本体の設定（`~/.gemini/antigravity-cli/settings.json`） | 管理しない（設定保存時にファイルを置き換えるためシンボリックリンクが切れる） |
+| Codex CLI の設定（`~/.codex/config.toml`） | dotfiles-private（非公開。信頼したフォルダのパスを Codex が書き足すため）。ログイン情報 `~/.codex/auth.json` は管理しない |
 
 ## メモ
 
