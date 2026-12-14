@@ -44,6 +44,11 @@ OAuth クライアントは 1 つあれば、どのアカウントでもログ�
    - ユーザー サポートメール・連絡先情報: `owner@example.com`（Google からの連絡先。ログインするアカウントとは関係ない）
    - 対象: **外部**（「内部」にすると組織のアカウントしかログインできない）
    - 作ったら「対象」で **「アプリを公開」を押し、「本番環境」にする。**「テスト中」のままだと、Gmail・Drive などのスコープのログインが 7 日で切れる。
+   - 公開するには、ブランディングにホームページ・プライバシーポリシー・利用規約の URL が要る。ページは [QwerTayu/gws-cli-pages](https://github.com/QwerTayu/gws-cli-pages) から GitHub Pages で出している。
+     - ホームページ: `https://gws-cli.miruomo.com/`
+     - プライバシーポリシー: `https://gws-cli.miruomo.com/privacy.html`
+     - 利用規約: `https://gws-cli.miruomo.com/terms.html`
+     - 承認済みドメイン: `miruomo.com`（DNS は Cloudflare。`gws-cli` は `qwertayu.github.io` への CNAME で、プロキシはオフ）
    - 審査（確認）は受けない。自分と知り合い数人だけで使うので、審査が要らない「個人での使用」に当たる。代わりに、ログインのたびに「このアプリは確認されていません」と出る。また、許可できる新しいユーザーはプロジェクト全体で 100 人までになる（[Google のヘルプ](https://support.google.com/cloud/answer/15549945)）。
    - 本番ではテストユーザーで絞れず、クライアントの JSON を持つ誰でもログインできる。ただし、API を呼べるのは IAM のロールを持つアカウントだけ（「アカウントを足すとき」）。
    - ユーザーの種類の「Personal」は、作ったアカウント 1 つしかログインできず、あとから変えられない。複数のアカウントで使うので選ばない。
