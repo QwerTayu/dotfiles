@@ -945,7 +945,7 @@ def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
 # 他人の skill は claude/skills.txt に書き、setup-agent-skills.sh が SkillSpector で調べてから入れる（readme）。
 # その道を通らない入れ方を見る。lemo-opuscar を README のとおり plugin で入れてしまった（2026-12-11）
 
-SKILL_ROUTE = ("claude/skills.txt に「owner/repo path/to/skill コミット」の 1 行を足し、./setup-agent-skills.sh で入れる"
+SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles-private/claude/skills.txt）に「owner/repo path/to/skill コミット」の 1 行を足し、./setup-agent-skills.sh で入れる"
                "（入れる前に skillspector scan --no-llm で調べる）")
 
 

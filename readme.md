@@ -46,7 +46,7 @@ dotfiles/
 │   │   ├── asklog.py       確認の画面（ask）と止めた操作（deny）を ~/.local/state/claude-asks/asks.jsonl に記録する（guard.py と PermissionRequest・PermissionDenied フックから。asklog_test.py がテスト）
 │   │   ├── verify.py       Stop フック。書き換えたあと確かめずに完了と言ったら 1 回差し戻す（verify_test.py がテスト）
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
-│   └── skills.txt          gh skill install で入れる他人の skill の一覧
+│   └── skills.txt          gh skill install で入れる他人の skill の一覧（非公開のリポジトリのものは ~/dotfiles-private/claude/skills.txt）
 ├── antigravity/
 │   └── rules/              → ~/.gemini/config/rules/（Antigravity CLI の agy に、Claude Code と同じ決まりを読ませる入口。中身は frontmatter と、本体を読み込む @[...](path)。00-common と 40-records には agy 向けの読み替えを足し、50-worklog は本文を直接書く。Slack・pstack の決まりは読ませない。skill の一覧 `~/.gemini/config/skills.json` は dotfiles-private に置く）
 ├── herdr/
@@ -486,6 +486,7 @@ git push
     指摘を読んで入れてよいと決めたら、`SKILL_SCAN_ALLOW="<名前>" ./setup-agent-skills.sh` で入れる。
     `skillspector` がなければ入れずに飛ばす（新しい Mac では `brew bundle` のあとに実行し直す）。
     Claude が `claude plugin install`・`gh skill install`・`npx skills add` で直接入れようとしたら（`git clone`・`cp` などで `~/.claude/skills` に置く形、`gh skill update`、`claude plugin update` も）、`claude/hooks/guard.py` が止めるか聞く。
+    非公開のリポジトリ（研究室の Organization など）の skill は、名前を公開しないよう `~/dotfiles-private/claude/skills.txt` に同じ形で書く。`setup-agent-skills.sh` は、あれば続けて読む。
     `gh skill` には lockfile も削除コマンドもない。消すときは `claude/skills.txt` の行と `~/.claude/skills/<名前>` を手で消す。
     `gh skill` はまだ preview なので、使い方が変わることがある。
   - 自作の skill: [QwerTayu/personal-agent-skills](https://github.com/QwerTayu/personal-agent-skills)（public）に置く。
