@@ -41,6 +41,14 @@
 - アプリの設定ファイルを変えるときは、`~/.config/herdr-app/AGENTS.local.md` を先に読む（dotfiles でリンクしているファイルと、していないファイルがある）。
 - セルフレビューや敵対的評価を頼まれたとき、code-review / security-review を使う前に、skill `review-subagent` に従う。
 
+# ほかのエージェント（agy・Codex）
+
+- この Mac では、Claude Code のほかに agy（Antigravity CLI、`/opt/homebrew/bin/agy`）と Codex CLI（`/opt/homebrew/bin/codex`）が使える。どちらも Claude 以外のモデルで動く。
+- どちらも Claude Code と同じ決まりを読む（agy は `~/.gemini/config/rules/`、Codex は `~/.codex/AGENTS.md`。中身は dotfiles の `antigravity/`・`codex/`）。
+- 頼むのは、ユーザーに言われたときだけにする。別のモデルの目が役に立ちそうなとき（レビュー、行き詰まった調査など）は、Claude から提案だけする。
+- 頼むときは、ヘッドレス（`agy -p`・`codex exec`）を使わず、対話型で進める。既存の agy・Codex のペインに `hc send` で頼むか、新しいペインで立ち上げて頼み、`hc wait`・`hc read` で結果を読む（skill `herdr-core`。agy は 2026-12-08、Codex は 2026-12-14 に決めた）。
+- レビューに使う手順は skill `review-subagent` にある。工数は `worklog.py` の sweep が足すので、Claude が書かなくてよい。
+
 # cctag
 
 - [cctag](https://github.com/TMLlaboratory/cctag) は Slack と手元の Claude Code / Codex CLI をつなぐツールで、この Mac では Spoke（`~/.local/bin/cctag-spoke`）を動かす。Hub は `wss://cctag.kumoi.net`。
