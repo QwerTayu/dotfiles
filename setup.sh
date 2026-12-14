@@ -31,6 +31,8 @@ link antigravity/rules/20-preferences.md     .gemini/config/rules/20-preferences
 link antigravity/rules/30-mistakes.md        .gemini/config/rules/30-mistakes.md
 link antigravity/rules/40-records.md         .gemini/config/rules/40-records.md
 link antigravity/rules/50-worklog.md         .gemini/config/rules/50-worklog.md
+# Codex CLI に、Claude Code と同じ決まりを読ませる入口（config.toml は dotfiles-private に置く）
+link codex/AGENTS.md                 .codex/AGENTS.md
 # Herdr アプリは、自分で書くファイルだけをリンクする（同じフォルダに状態のファイルが溜まるため）
 link herdr-app/settings.json         .config/herdr-app/settings.json
 link herdr-app/themes/dark-modern.json .config/herdr-app/themes/dark-modern.json
