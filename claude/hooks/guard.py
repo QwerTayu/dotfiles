@@ -2087,6 +2087,8 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
             continue
         if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in ("create", "new", "merge", "comment", "review", "close"):
             continue
+        if {"--help", "-h"} & set(words):
+            continue  # 使い方を見るだけ
         kind, verb = pick
         words = split_short(words, GH_VALUES[verb])
         num = "" if verb in ("create", "new") else (positional(words, GH_VALUES[verb], GH_LONG) or [""])[0]

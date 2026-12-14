@@ -1014,6 +1014,17 @@ class Explain(unittest.TestCase):
         self.assertIn("（題の指定なし）", guard.explain_gh("gh pr create --base main"))
         self.assertIn("gh pr merge 1 つ", guard.summarize("gh pr merge 11 --merge"))
 
+    def test_gh_help(self):
+        # --help・-h は使い方を出すだけで、PR を作らず、コメントもしない（2026-12-14）
+        cmd = ("gh --version | head -1; echo \"--- pr create flags\"; gh pr create --help | grep -E '^\\s+-' ; "
+               "echo \"--- pr edit flags\"; gh pr edit --help | grep -E '^\\s+-'; echo \"--- any attach/upload/image word\"; "
+               "(gh pr create --help; gh pr edit --help; gh pr comment --help) | grep -ciE 'attach|upload|image|screenshot'")
+        self.assertIsNone(guard.explain_gh(cmd))
+        self.assertIsNone(guard.decide({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": "/"}))
+        for c in ("gh pr merge -h", "gh issue create --help", "gh pr review 3 --help", "gh pr close --help"):
+            self.assertIsNone(guard.explain_gh(c), c)
+        self.assertIn("PR 3 にコメントする", guard.explain_gh("gh pr comment 3 --body 'see --help'"))
+
     def test_more_forms(self):
         # 確認の画面の説明が足りない・ずれていた書き方
         self.r("git", "push", "-q", "origin", "main:feat2")
