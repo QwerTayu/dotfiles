@@ -48,6 +48,8 @@ cask "claude"
 cask "claude-code"
 # Free app that makes your Internet safer
 cask "cloudflare-warp"
+# OpenAI's coding agent that runs in your terminal
+cask "codex"
 # Menu bar app for tracking agentic coding limits and usage
 cask "codexbar"
 # Voice and text chat software
