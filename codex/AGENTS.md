@@ -24,7 +24,7 @@
 - **フックによる強制**: mistakes.md の「強制」の行にあるフック（`guard.py`・`verify.py`・`worklog-check.sh`）は、Codex では動かない。止めてくれるものがないので、決まりの文を自分で守る。
 - **コミットの署名**: `Co-Authored-By: Claude ...` は付けない（Claude の作業ではないため）。代わりに、コミットメッセージの最後に `Assisted-by: Codex CLI` の行を付ける。
 - **push**: push の前に、push するコミットを並べて、会話でユーザーの答えをもらう。Codex の許可の画面での許可を、ユーザーの返事の代わりにしない。
-- **工数**: 記録しない。`worklog.py` を打たず、`~/Documents/task-management-data/logs/` の「## 工数」の表を手で書き換えない。preferences.md と mistakes.md にある工数の決まりは、Codex には当てはまらない。
+- **工数**: 自分では記録しない。Codex の会話は、1 時間以上動いていないと、Claude Code の `worklog.py` の sweep が会話の記録から時間を数え、「（codex）会話 xxxxxxxx」の行として足す。`worklog.py` を打たず、`~/Documents/task-management-data/logs/` の「## 工数」の表を手で書き換えない。preferences.md と mistakes.md にある工数の決まりは、Codex には当てはまらない。
 - **記録（作業ログ・ADR・knowledge）**: 書く。書く前に `~/Documents/task-management-data/AGENTS.md` の「Claude の記録」を読み、その形（プロパティ、`## <分野>（<テーマ>）` の下の `### したこと` など）に合わせる。Codex の作業だとわかるようにする。
   - プロパティの `sessions` には、`codex:<セッションの ID>` と書く。セッションの ID は `codex resume` の一覧で見る。
   - 作業ログ（`logs/YYYY-MM-DD.md` の `## <分野>`）の「したこと」には、行の頭に `（codex）` を付ける。ADR・knowledge の本文にも、Codex で調べた・決めたことを書き添える。
