@@ -53,12 +53,14 @@ export default class Tabs extends View {
     if (!tab) return;
     const last = space.tabs.length === 1;
     const pane = panes().find((p) => p.pane === f.pane);
+    const terms = panes().filter((p) => p.tab === tab.id && p.terminal).length;
     let ask;
     // 名前は、画面に出ている名前と同じにする（タブはタブバー、ペインは見出し）
     if (command === "close-tab") {
       ask = {
         title: `タブ「${label(tab, leadOf(tab.id))}」を閉じますか？`,
-        detail: `中の ${tab.panes} 個のペインのターミナルも終わります。${last ? "最後のタブなので、space も閉じます。" : ""}`,
+        // mod のペイン（Git Graph など）にはターミナルがないので、ターミナルのあるペインだけを数える
+        detail: `${terms ? `中の ${terms} 個のターミナルも終わります。` : ""}${last ? "最後のタブなので、space も閉じます。" : ""}`,
         // 最後のタブのときだけ確認済みにする。ダイアログの間にほかのタブが閉じて最後になったら、アプリが space を閉じる前に聞く
         command: { name: "tab.close", args: last ? { id: tab.id, confirmed: true } : { id: tab.id } },
       };
@@ -66,7 +68,7 @@ export default class Tabs extends View {
       const only = tab.panes === 1;
       ask = {
         title: `ペイン「${pane ? paneLabel(pane) : f.pane}」を閉じますか？`,
-        detail: `このペインのターミナルが終わります。${only ? (last ? "タブに 1 つだけのペインなので、タブと space も閉じます。" : "タブに 1 つだけのペインなので、タブも閉じます。") : ""}`,
+        detail: `${pane?.terminal ? "このペインのターミナルが終わります。" : ""}${only ? (last ? "タブに 1 つだけのペインなので、タブと space も閉じます。" : "タブに 1 つだけのペインなので、タブも閉じます。") : ""}`,
         // 最後のタブの 1 つだけのペインは、pane.close では確認なしに space を閉じられない（アプリが断る）ので、タブを閉じる
         command: only && last ? { name: "tab.close", args: { id: tab.id, confirmed: true } } : { name: "pane.close", args: { pane: f.pane } },
       };

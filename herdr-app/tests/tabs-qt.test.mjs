@@ -148,3 +148,21 @@ test("ダイアログの名前は、画面に出ている名前と同じ（ペ�
   start();
   assert.equal((await press("close-tab"))[0].props.title, "タブ「作業A」を閉じますか？");
 });
+
+test("ターミナルのない mod のペインには、ターミナルが終わるとは書かない", async () => {
+  // t1 は、ターミナルの p1 と、Git Graph の mod のペイン p2
+  twoTabs();
+  Object.assign(view.panes[1], { terminal: null, mod: "git-graph", title: "git-graph", program: undefined });
+  start();
+  assert.equal((await press("close-tab"))[0].props.detail, "中の 1 個のターミナルも終わります。");
+  view.focused = { ...view.focused, pane: "p2", terminal: null };
+  assert.equal((await press("close-pane"))[0].props.detail, "");
+  // mod だけのタブ
+  twoTabs();
+  Object.assign(view.spaces[0].tabs[1], { panes: 1 });
+  Object.assign(view.panes[2], { terminal: null, mod: "git-graph", title: "git-graph", program: undefined });
+  view.focused = { space: "s1", tab: "t2", pane: "p3", terminal: null };
+  start();
+  assert.equal((await press("close-tab"))[0].props.detail, "");
+  assert.equal((await press("close-pane"))[0].props.detail, "タブに 1 つだけのペインなので、タブも閉じます。");
+});
