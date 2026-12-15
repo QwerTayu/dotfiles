@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, focused, nextCommand } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -28,12 +28,42 @@ function label(tab, lead) {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    // keys.json の "tabs-qt.close-tab"・"tabs-qt.close-pane" で、閉じる前に確かめる
+    cx.spawn(async () => { for (;;) this.askClose(await nextCommand()); });
+  }
+
+  // 押した時点のタブ・ペインを ID で決めておく。ダイアログの間にフォーカスが動いても、別のものを閉じない
+  askClose(command) {
+    const f = focused();
+    if (!f) return;
+    const space = spaces().find((s) => s.id === f.space);
+    const tab = space?.tabs.find((t) => t.id === f.tab);
+    if (!tab) return;
+    const last = space.tabs.length === 1;
+    const pane = panes().find((p) => p.pane === f.pane);
+    const paneName = pane?.name ?? clean(pane?.title) ?? f.pane;
+    let ask;
+    if (command === "close-tab") {
+      ask = {
+        title: `タブ「${tab.named ? tab.name : paneName || tab.name}」を閉じますか？`,
+        detail: `中の ${tab.panes} 個のペインのターミナルも終わります。${last ? "最後のタブなので、space も閉じます。" : ""}`,
+        command: { name: "tab.close", args: { id: tab.id, confirmed: true } },
+      };
+    } else if (command === "close-pane" && f.pane) {
+      const only = tab.panes === 1;
+      ask = {
+        title: `ペイン「${paneName}」を閉じますか？`,
+        detail: `このペインのターミナルが終わります。${only ? (last ? "タブに 1 つだけのペインなので、タブと space も閉じます。" : "タブに 1 つだけのペインなので、タブも閉じます。") : ""}`,
+        command: { name: "pane.close", args: { pane: f.pane } },
+      };
+    }
+    if (ask) openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 180, props: ask });
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
