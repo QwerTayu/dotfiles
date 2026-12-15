@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Herdr のペインで開いたまま、長く使っていない Claude Code の会話を /exit で閉じる。
+
+既定は閉じる候補を出すだけ。--apply を付けたときだけ /exit を送る（launchd は --apply で毎日動かす）。
+
+- 対象は herdr-core の端末のうち、前に出ているプログラムが claude で、状態が idle か done のもの。
+  作業中（working）や、許可を待っている（blocked）会話には送らない。
+- 最後に使った時刻は、会話の記録（~/.claude/projects/*/<セッション ID>.jsonl）の中の最後の timestamp。
+  ファイルの更新日時は使わない。herdr-core が再起動のあとに claude --resume で開き直すと、
+  時刻のない行が書き足されて更新日時が新しくなるため。
+- herdr-core が止まっていたら、何もしない（hc に core を起動させない。dotfiles の CLAUDE.md）。
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+HC = str(HOME / ".local/bin/hc")
+SESSIONS = HOME / ".claude/sessions"  # ~/.claude-tmllab の sessions・projects もここへのリンク
+PROJECTS = HOME / ".claude/projects"
+
+
+def core_running() -> bool:
+    out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+    return any("herdr-core hold" in line for line in out.splitlines())
+
+
+def hc_json(*args: str):
+    out = subprocess.run([HC, *args, "--json"], capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        raise RuntimeError(f"hc {' '.join(args)}: {out.stderr.strip()}")
+    return json.loads(out.stdout)
+
+
+def last_activity(transcript: Path) -> float | None:
+    """記録の中で最後の timestamp（UNIX 秒）。時刻のある行がなければ None。"""
+    last = None
+    with transcript.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"timestamp"' not in line:
+                continue
+            try:
+                ts = json.loads(line).get("timestamp")
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if not isinstance(ts, str):
+                continue
+            try:
+                t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if last is None or t > last:
+                last = t
+    return last
+
+
+def session_of(pid: int) -> tuple[str | None, Path | None]:
+    info = SESSIONS / f"{pid}.json"
+    if not info.exists():
+        return None, None
+    sid = json.loads(info.read_text()).get("sessionId")
+    if not sid:
+        return None, None
+    found = list(PROJECTS.glob(f"*/{sid}.jsonl"))
+    return sid, (found[0] if found else None)
+
+
+def keys(addr: str, *names: str) -> None:
+    subprocess.run([HC, "keys", addr, *names], capture_output=True, text=True, timeout=30, check=True)
+
+
+def input_line(addr: str) -> str | None:
+    """入力欄（行頭が ❯ の最後の行）の中身。補完の候補の行は字下げされているので入らない。"""
+    screen = subprocess.run([HC, "read", addr], capture_output=True, text=True, timeout=30).stdout
+    lines = [l for l in screen.splitlines() if l.startswith("❯")]
+    return lines[-1][1:].strip() if lines else None
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def type_exit(addr: str, pid: int) -> str:
+    """入力欄に /exit を 1 文字ずつ打って Enter を押す。
+
+    hc send は本文を <hc from=...> のメッセージとして届けるので、/exit がコマンドにならず会話のターンが進む。
+    そのためキーで打つ。打ったあと入力欄が /exit だけでなければ（人の下書きが残っていたなど）、
+    打った 5 文字を消して閉じない。
+    """
+    keys(addr, "/", "e", "x", "i", "t")
+    time.sleep(1)
+    line = input_line(addr)
+    if line != "/exit":
+        keys(addr, *["backspace"] * 5)
+        return f"入力欄が /exit だけにならなかった（{line!r}）ので、打った分を消した"
+    keys(addr, "enter")
+    for _ in range(20):
+        time.sleep(0.5)
+        if not alive(pid):
+            return "closed"
+    return "Enter を押したが、10 秒たっても claude が終わらない"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--days", type=float, default=7, help="この日数より長く使っていない会話を閉じる（既定 7）")
+    ap.add_argument("--apply", action="store_true", help="候補に /exit を送る（付けなければ出すだけ）")
+    args = ap.parse_args()
+
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if not core_running():
+        print(f"{stamp} herdr-core が動いていないので、何もしない")
+        return 0
+
+    limit = time.time() - args.days * 86400
+    closed = 0
+    for term in hc_json("ls")["terminals"]:
+        if term.get("agent") != "claude-code" or term.get("state") != "live":
+            continue
+        addr = term["address"]
+        d = hc_json("get", addr)
+        fg = d.get("foreground") or {}
+        state = (d.get("status") or {}).get("state")
+        if fg.get("name") != "claude" or not fg.get("pid"):
+            continue
+        sid, transcript = session_of(fg["pid"])
+        if transcript is None:
+            print(f"{stamp} {addr} 記録が見つからないので飛ばす（pid {fg['pid']}、セッション {sid}）")
+            continue
+        last = last_activity(transcript)
+        if last is None or last > limit:
+            continue
+        days = (time.time() - last) / 86400
+        label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
+        if state not in ("idle", "done"):
+            print(f"{stamp} {label}: 状態が {state} なので送らない")
+            continue
+        if not args.apply:
+            print(f"{stamp} 候補 {label}")
+            continue
+        result = type_exit(addr, fg["pid"])
+        if result == "closed":
+            closed += 1
+            print(f"{stamp} 閉じた {label}")
+        else:
+            print(f"{stamp} 閉じなかった {label}: {result}", file=sys.stderr)
+    if args.apply:
+        print(f"{stamp} {closed} 個を閉じた")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
