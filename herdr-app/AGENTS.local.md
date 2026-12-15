@@ -8,7 +8,7 @@
   - `mods/git-graph/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/git-graph/`（自作。今の space のリポジトリの履歴を枝の線つきで出す。コマンドパレットの「Git Graph」でタブとして開く。lazygit の代わり）
   - `mods/md-preview/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/md-preview/`（自作。Markdown を整形して出す。Marp は marp-cli で PNG にして、1 枚ずつ／縦に並べて見せる。ターミナルからは `mdview <ファイル>`）
   - `mods/files-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/files-qt/`（同梱の `files` の複製。Material Icon Theme のアイコンを付ける。アイコンと表は `install-icons.sh` が入れ、dotfiles には入れない）
-  - `mods/tabs-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/tabs-qt/`（同梱の `tabs` の複製。右上に Git Graph のパネルのボタン「Graph」を足す。`keys.json` の Cmd+W（`tabs-qt.close-tab`）と Cmd+Shift+W（`tabs-qt.close-pane`）を受け取り、同梱の `confirm` のダイアログで確かめてからタブ・ペインを閉じる。キーを押し間違えて消さないため。2026-12-16）
+  - `mods/tabs-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/tabs-qt/`（同梱の `tabs` の複製。右上に Git Graph のパネルのボタン「Graph」を足す。`keys.json` の `layout:qt` の節で割り当てた Cmd+W（`tabs-qt.close-tab`）と Cmd+Shift+W（`tabs-qt.close-pane`）を受け取り、同梱の `confirm` のダイアログで確かめてからタブ・ペインを閉じる。キーを押し間違えて消さないため。mod の命令は表示中の mod にしか届かず、tabs-qt があるのは qt だけなので、`global` ではなく `layout:qt` に置く。ほかの layout では今までどおり確認なしで閉じる。2026-12-16）
   - `mods/open-choice/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/open-choice/`（自作。ローカルのパスを Cmd+クリックしたとき、既定のアプリで開くか Finder で場所を開くかを選ぶダイアログ。画像と PDF は、1 番に image-view・pdf-view で開くのが加わる）
   - `mods/image-view/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/image-view/`（自作。画像を見る。HEIC などは sips で PNG にする。ターミナルからは `imgview <ファイル>`）
   - `mods/pdf-view/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/pdf-view/`（自作。PDF を mutool で 1 ページずつ PNG にして見る。ターミナルからは `pdfview <ファイル>`）
