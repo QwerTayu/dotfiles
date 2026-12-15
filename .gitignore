@@ -10,3 +10,7 @@ todo.md
 # Karabiner-Elements が自動で作るバックアップ
 karabiner/automatic_backups/
 __pycache__/
+
+# herdr-app check が mod のフォルダに作る型のファイル（アプリが起動のたびに書き直す）
+herdr-app/mods/*/gpui-kit.d.ts
+herdr-app/mods/*/jsconfig.json
