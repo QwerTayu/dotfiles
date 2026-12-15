@@ -96,3 +96,14 @@ test("Cmd+W: 最後のタブでなければ、確認済みにしない（ダイ�
   assert.match(last.props.detail, /space も閉じます/);
   assert.equal(last.props.command.args.confirmed, true);
 });
+
+test("Cmd+Shift+W: 最後のタブの 1 つだけのペインは、tab.close を確認済みにして閉じる（pane.close は確認なしでは space を閉じない）", async () => {
+  twoTabs();
+  view.spaces[0].tabs.pop();
+  view.spaces[0].tabs[0].panes = 1;
+  view.panes = view.panes.filter((p) => p.pane === "p1");
+  start();
+  const [dialog] = await press("close-pane");
+  assert.match(dialog.props.detail, /タブと space も閉じます/);
+  assert.deepEqual(dialog.props.command, { name: "tab.close", args: { id: "t1", confirmed: true } });
+});

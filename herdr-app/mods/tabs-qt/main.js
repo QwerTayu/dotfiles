@@ -61,7 +61,8 @@ export default class Tabs extends View {
       ask = {
         title: `ペイン「${paneName}」を閉じますか？`,
         detail: `このペインのターミナルが終わります。${only ? (last ? "タブに 1 つだけのペインなので、タブと space も閉じます。" : "タブに 1 つだけのペインなので、タブも閉じます。") : ""}`,
-        command: { name: "pane.close", args: { pane: f.pane } },
+        // 最後のタブの 1 つだけのペインは、pane.close では確認なしに space を閉じられない（アプリが断る）ので、タブを閉じる
+        command: only && last ? { name: "tab.close", args: { id: tab.id, confirmed: true } } : { name: "pane.close", args: { pane: f.pane } },
       };
     }
     if (ask) openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 180, props: ask });
