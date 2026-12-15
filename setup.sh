@@ -76,6 +76,7 @@ link homebrew/brew-check.sh          .local/bin/brew-check
 link cctag/cctag-update.sh           .local/bin/cctag-update
 link chrome/chrome-window-names.py   .local/bin/chrome-window-names
 link gws/gws.sh                      .local/bin/gws
+link claude/close-stale-sessions.py .local/bin/close-stale-claude   # 1 週間使っていない Herdr の claude を /exit で閉じる（launchd が毎日 5:00）
 link claude/claude.sh                .local/bin/claude   # フォルダの mise.local.toml で Claude Code のアカウントを分ける（claude/readme.md）
 
 # 1Password CLI の補完を書き出す（bashrc で毎回 op を動かさないため。op を更新したら setup.sh を実行し直す）
@@ -110,7 +111,8 @@ load_agent() {
 # cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
 # cctag-spoke-nutmeg: 同じく NUTMEG の Hub につなぐ 2 つ目の Spoke を起動する、
 # cctag-update: 毎日 4:00 に cctag の main から Spoke を作り直して入れ替える、
-# cc-calendar: ログインしたときに cc-calendar を http://127.0.0.1:18765 で裏で起動する）
+# cc-calendar: ログインしたときに cc-calendar を http://127.0.0.1:18765 で裏で起動する、
+# close-stale-claude: 毎日 5:00 に、1 週間使っていない Herdr の claude を /exit で閉じる）
 # （plist はリンクではなくコピー。plist を変えたら setup.sh を実行し直す）
 mkdir -p "$HOME/Library/LaunchAgents"
 for src in "$DOTFILES"/launchd/*.plist; do
