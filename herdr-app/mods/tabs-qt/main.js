@@ -53,7 +53,8 @@ export default class Tabs extends View {
       ask = {
         title: `タブ「${tab.named ? tab.name : paneName || tab.name}」を閉じますか？`,
         detail: `中の ${tab.panes} 個のペインのターミナルも終わります。${last ? "最後のタブなので、space も閉じます。" : ""}`,
-        command: { name: "tab.close", args: { id: tab.id, confirmed: true } },
+        // 最後のタブのときだけ確認済みにする。ダイアログの間にほかのタブが閉じて最後になったら、アプリが space を閉じる前に聞く
+        command: { name: "tab.close", args: last ? { id: tab.id, confirmed: true } : { id: tab.id } },
       };
     } else if (command === "close-pane" && f.pane) {
       const only = tab.panes === 1;

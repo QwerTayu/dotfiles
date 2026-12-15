@@ -82,3 +82,17 @@ test("render が最後まで走る", () => {
   const { v, cx } = start();
   v.render(cx);
 });
+
+test("Cmd+W: 最後のタブでなければ、確認済みにしない（ダイアログの間に最後になったら、アプリが space を閉じる前に聞く）", async () => {
+  twoTabs();
+  start();
+  const [dialog] = await press("close-tab");
+  assert.equal(dialog.props.command.args.confirmed, undefined);
+  // 最後のタブなら、space も閉じると書き、確認済みにする（アプリの確認と二重にしない）
+  twoTabs();
+  view.spaces[0].tabs.pop();
+  start();
+  const [last] = await press("close-tab");
+  assert.match(last.props.detail, /space も閉じます/);
+  assert.equal(last.props.command.args.confirmed, true);
+});
