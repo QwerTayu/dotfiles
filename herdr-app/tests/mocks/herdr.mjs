@@ -21,7 +21,7 @@ export const theme = () => new Proxy({}, { get: () => "#000000" });
 export const settings = () => ({ zoom: 1 });
 export const closeOverlay = (id) => { state.overlays.push(["close", id]); };
 let overlayCount = 0;
-export const openOverlay = (o) => { state.overlays.push(["open", o]); return `ov${++overlayCount}`; };
+export const openOverlay = (o) => { const id = `ov${++overlayCount}`; state.overlays.push(["open", o, id]); return id; };
 export const checking = () => false;
 export const readTextFile = async () => "";
 export const writeTextFile = async () => {};

@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, focused, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, layout, settings, focused, nextCommand } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -65,7 +65,10 @@ export default class Tabs extends View {
         command: only && last ? { name: "tab.close", args: { id: tab.id, confirmed: true } } : { name: "pane.close", args: { pane: f.pane } },
       };
     }
-    if (ask) openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 180, props: ask });
+    if (!ask) return;
+    // 前のダイアログが開いたままなら閉じる（重ねると、閉じたあとに残った 1 枚で同じものをもう一度閉じかねない）。閉じたあとの ID を閉じても何も起きない
+    if (this.asking) closeOverlay(this.asking);
+    this.asking = openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 180, props: ask });
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many

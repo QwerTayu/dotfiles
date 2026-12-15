@@ -107,3 +107,15 @@ test("Cmd+Shift+W: 最後のタブの 1 つだけのペインは、tab.close を
   assert.match(dialog.props.detail, /タブと space も閉じます/);
   assert.deepEqual(dialog.props.command, { name: "tab.close", args: { id: "t1", confirmed: true } });
 });
+
+test("ダイアログが開いたまま続けて押すと、前のダイアログを閉じてから開く（重ならない）", async () => {
+  twoTabs();
+  start();
+  await press("close-tab");
+  const first = state.overlays.at(-1)[2];
+  await press("close-tab");
+  const opened = state.overlays.filter((o) => o[0] === "open").map((o) => o[2]);
+  const closed = state.overlays.filter((o) => o[0] === "close").map((o) => o[1]);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(closed, [first]);
+});
