@@ -29,3 +29,4 @@
   - プロパティの `sessions` には、`codex:<セッションの ID>` と書く。セッションの ID は `codex resume` の一覧で見る。
   - 作業ログ（`logs/YYYY-MM-DD.md` の `## <分野>`）の「したこと」には、行の頭に `（codex）` を付ける。ADR・knowledge の本文にも、Codex で調べた・決めたことを書き添える。
   - dream（毎晩の振り返り）は Claude Code が書くので、Codex は書かない。
+  - 書いたら、そのターンのうちに自分の変更だけをコミットする（`git commit -- <書いたファイル>`）。書きかけのまま残すと、Claude Code の `worklog.py` がそのファイルを書けずに止まる（2026-12-15 に 2 回止まった）。push は上の「push」に従い、ユーザーの答えをもらってからにする。
