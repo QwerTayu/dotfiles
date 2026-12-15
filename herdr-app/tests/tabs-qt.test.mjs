@@ -1,0 +1,84 @@
+// tabs-qt: Cmd+W・Cmd+Shift+W（keys.json の tabs-qt.close-tab・close-pane）で、閉じる前に確かめる
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { state, view, setView, send } from "herdr";
+import { tick } from "./helpers.mjs";
+import Tabs from "../mods/tabs-qt/main.js";
+
+globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+
+const tab = (id, o = {}) => ({ id, index: 1, name: "1", named: false, active: false, status: null, panes: 1, zoomed: false, settled: false, ...o });
+const pane = (id, tabId, o = {}) => ({ pane: id, terminal: `term-${id}`, tab: tabId, title: "", name: null, status: null, program: { key: "bash", name: "bash", shell: true }, focused: false, zoomed: false, ...o });
+
+// space s1 にタブ 2 つ。t1 はペイン 2 つ（p1・p2）、t2 はペイン 1 つ（p3）。フォーカスは t1 の p1
+function twoTabs(over = {}) {
+  state.overlays = [];
+  setView({
+    spaces: [{ id: "s1", active: true, name: "dotfiles", tabs: [tab("t1", { active: true, panes: 2 }), tab("t2", { index: 2, name: "2" })] }],
+    panes: [pane("p1", "t1", { title: "vim main.js", focused: true }), pane("p2", "t1", { title: "npm test" }), pane("p3", "t2", { title: "htop" })],
+    focused: { space: "s1", tab: "t1", pane: "p1", terminal: "term-p1" },
+    ...over,
+  });
+}
+
+function start() {
+  const cx = { spawn: (f) => { f(cx); }, notify() {} };
+  const v = new Tabs();
+  v.init({}, cx);
+  return { v, cx };
+}
+
+// キーを押したつもり。そのとき開いたダイアログ（openOverlay に渡したもの）を返す
+async function press(cmd) {
+  const before = state.overlays.length;
+  send(cmd);
+  await tick();
+  return state.overlays.slice(before).filter((o) => o[0] === "open").map((o) => o[1]);
+}
+
+// 同梱の confirm の Confirm と同じく、props.command を走らせる
+const confirm = (dialog) => view.runs.push([dialog.props.command.name, dialog.props.command.args]);
+
+test("Cmd+W: 押しただけでは閉じず、確かめると、押した時点のタブを ID で閉じる", async () => {
+  twoTabs();
+  start();
+  const [dialog, ...rest] = await press("close-tab");
+  assert.equal(rest.length, 0);
+  assert.equal(dialog.mod, "confirm");
+  assert.equal(dialog.kind, "dialog");
+  assert.deepEqual(view.runs, []);
+  // ダイアログの間に、フォーカスが t2 に動く
+  view.focused = { ...view.focused, tab: "t2", pane: "p3", terminal: "term-p3" };
+  confirm(dialog);
+  assert.equal(view.runs.length, 1);
+  assert.equal(view.runs[0][0], "tab.close");
+  assert.equal(view.runs[0][1].id, "t1");
+});
+
+test("Cmd+Shift+W: 押しただけでは閉じず、確かめると、押した時点のペインを ID で閉じる", async () => {
+  twoTabs();
+  start();
+  const [dialog] = await press("close-pane");
+  assert.deepEqual(view.runs, []);
+  view.focused = { ...view.focused, pane: "p2", terminal: "term-p2" };
+  confirm(dialog);
+  assert.deepEqual(view.runs, [["pane.close", { pane: "p1" }]]);
+});
+
+test("フォーカスがない・ペインがない・知らない命令では、ダイアログを出さない", async () => {
+  twoTabs({ focused: null });
+  start();
+  assert.equal((await press("close-tab")).length, 0);
+  twoTabs();
+  view.focused = { ...view.focused, pane: null };
+  start();
+  assert.equal((await press("close-pane")).length, 0);
+  assert.equal((await press("focus")).length, 0);
+  assert.deepEqual(view.runs, []);
+});
+
+test("render が最後まで走る", () => {
+  twoTabs();
+  const { v, cx } = start();
+  v.render(cx);
+});
