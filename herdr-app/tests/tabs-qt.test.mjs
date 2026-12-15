@@ -119,3 +119,32 @@ test("ダイアログが開いたまま続けて押すと、前のダイアロ�
   assert.equal(opened.length, 2);
   assert.deepEqual(closed, [first]);
 });
+
+test("ダイアログの名前は、画面に出ている名前と同じ（ペインは見出し、タブはタブバー）", async () => {
+  // ペインの見出しは、名前・シェルやエージェントのプログラム名・タイトルの順（同梱の pane mod と同じ）
+  for (const [p, want] of [
+    [{ title: "~" }, "bash"],
+    [{ title: "" }, "bash"],
+    [{ title: "~/dotfiles" }, "bash"],
+    [{ name: "ログ", title: "~" }, "ログ"],
+    [{ title: "vim main.js", program: { key: "vim", name: "Neovim" } }, "vim main.js"],
+  ]) {
+    twoTabs();
+    Object.assign(view.panes[0], p);
+    start();
+    const [dialog] = await press("close-pane");
+    assert.equal(dialog.props.title, `ペイン「${want}」を閉じますか？`);
+  }
+  // 名前のないタブは、タブバーと同じく、エージェントのいるペインの名前を出す（フォーカスはシェルの p2）
+  twoTabs();
+  Object.assign(view.panes[0], { title: "✳ Fix login bug", program: { key: "claude", name: "Claude Code", agent: true } });
+  view.focused = { ...view.focused, pane: "p2", terminal: "term-p2" };
+  start();
+  const [dialog] = await press("close-tab");
+  assert.equal(dialog.props.title, "タブ「Fix login bug」を閉じますか？");
+  // 名前を付けたタブは、その名前
+  twoTabs();
+  Object.assign(view.spaces[0].tabs[0], { name: "作業A", named: true });
+  start();
+  assert.equal((await press("close-tab"))[0].props.title, "タブ「作業A」を閉じますか？");
+});
