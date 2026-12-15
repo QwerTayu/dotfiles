@@ -15,6 +15,7 @@
       "Bash(git log *)",
       "Bash(git diff)",
       "Bash(git diff *)",
+      "Bash(git show)",
       "Bash(git show *)",
       "Bash(git worktree list)",
       "Bash(git worktree list *)",
