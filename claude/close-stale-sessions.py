@@ -183,6 +183,10 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
         return False
     days = (time.time() - last) / 86400
     label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
+    if state is None:
+        # hc が状態を持っていない（開き直したあと、claude が状態を知らせていない）。作業中か許可待ちかを見分けられない
+        print(f"{stamp} {label}: 状態が分からないので送らない（手で閉じる）")
+        return False
     if state not in ("idle", "done"):
         print(f"{stamp} {label}: 状態が {state} なので送らない")
         return False
@@ -222,7 +226,9 @@ def main() -> int:
     limit = time.time() - args.days * 86400
     closed = 0
     for term in hc_json("ls")["terminals"]:
-        if term.get("agent") != "claude-code" or term.get("state") != "live":
+        # agent では絞らない。claude が状態を知らせていない端末は、agent がシェルの名前（bash）になる。
+        # claude かどうかは、handle が hc get の前に出ているプログラムで決める
+        if term.get("state") != "live":
             continue
         addr = term["address"]
         if "/" in addr:  # 別のマシンの端末（nida/t3）。pid は向こうのもので、手元の記録とは合わない

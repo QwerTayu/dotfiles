@@ -167,6 +167,17 @@ class InputBox(Base):
         self.assertEqual(st["terminals"]["t1"]["input"], " ")
 
 
+class Unreported(Base):
+    def test_claude_without_state_is_logged_but_not_closed(self):
+        # hc ls の agent が bash、状態が null でも、前に出ているのは claude（本物の t1n・t23 と同じ形）
+        self.term("t1n", status=None, agent="bash", fg_name="claude", days=12.8)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertIn("t1n", out)
+        self.assertIn("状態が分からない", out)
+        self.assertEqual(self.keys_to(st, "t1n"), [])
+
+
 class Remote(Base):
     def test_remote_terminal_is_skipped(self):
         # 手元の t1 は作業中。その pid と同じ番号の pid を、別のマシンの claude が持っている
