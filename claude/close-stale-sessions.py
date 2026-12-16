@@ -63,15 +63,15 @@ def last_activity(transcript: Path) -> float | None:
     return last
 
 
-def session_of(pid: int) -> tuple[str | None, Path | None]:
+def session_of(pid: int) -> tuple[str | None, list[Path]]:
+    """pid の会話のセッション ID と、その記録のファイル。同じ ID の記録が 2 つ以上のプロジェクトにあれば全部返す。"""
     info = SESSIONS / f"{pid}.json"
     if not info.exists():
-        return None, None
+        return None, []
     sid = json.loads(info.read_text()).get("sessionId")
     if not sid:
-        return None, None
-    found = list(PROJECTS.glob(f"*/{sid}.jsonl"))
-    return sid, (found[0] if found else None)
+        return None, []
+    return sid, sorted(PROJECTS.glob(f"*/{sid}.jsonl"))
 
 
 def keys(addr: str, *names: str) -> None:
@@ -130,11 +130,12 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
     state = (d.get("status") or {}).get("state")
     if fg.get("name") != "claude" or not fg.get("pid"):
         return False
-    sid, transcript = session_of(fg["pid"])
-    if transcript is None:
+    sid, transcripts = session_of(fg["pid"])
+    if not transcripts:
         print(f"{stamp} {addr} 記録が見つからないので飛ばす（pid {fg['pid']}、セッション {sid}）")
         return False
-    last = last_activity(transcript)
+    times = [t for t in map(last_activity, transcripts) if t is not None]
+    last = max(times) if times else None  # どれか 1 つでも新しければ、使っている
     if last is None or last > limit:
         return False
     days = (time.time() - last) / 86400

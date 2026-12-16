@@ -204,6 +204,15 @@ class LastActivity(Base):
         rc, exc, out, err, st = self.run_script()
         self.assertIn("候補 t3t", out)
 
+    def test_newest_of_duplicate_transcripts_counts(self):
+        # 同じセッション ID の記録が 2 つのプロジェクトにある。どちらが glob の先頭に来ても、新しい方で決める
+        self.term("t6", status="idle", days=10, sid="sid-dup-0000")
+        for project in ("a-old", "z-old"):
+            self.transcript("sid-dup-0000", [{"type": "user", "timestamp": iso(10)}], project)
+        self.transcript("sid-dup-0000", [{"type": "user", "timestamp": iso(1 / 24)}], "m-fresh")
+        rc, exc, out, err, st = self.run_script()
+        self.assertNotIn("t6", out)
+
 
 if __name__ == "__main__":
     unittest.main()
