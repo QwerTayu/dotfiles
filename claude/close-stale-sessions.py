@@ -92,11 +92,32 @@ def keys(addr: str, *names: str) -> None:
     subprocess.run([HC, "keys", addr, *names], capture_output=True, text=True, timeout=30, check=True)
 
 
+PROMPT = "❯\xa0"  # 入力欄の頭。履歴に残った依頼の行は「❯」のあとがふつうの空白なので、NBSP で見分ける
+
+
 def input_line(addr: str) -> str | None:
-    """入力欄（行頭が ❯ の最後の行）の中身。補完の候補の行は字下げされているので入らない。"""
-    screen = subprocess.run([HC, "read", addr], capture_output=True, text=True, timeout=30).stdout
-    lines = [l for l in screen.splitlines() if l.startswith("❯")]
-    return lines[-1][1:].strip() if lines else None
+    """今の画面にある入力欄の中身（2 行以上あれば改行でつなぐ）。入力欄が見つからない・読めなければ None。
+
+    入力欄は、すぐ上が罫線（─）の「❯ + NBSP」の行から、次の罫線の前までとみなす。
+    hc read は既定で今の画面だけを読む（履歴は読まない）。入力欄がちょうど 1 つでなければ None にする。
+    """
+    r = subprocess.run([HC, "read", addr], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=30)
+    if r.returncode != 0:
+        return None
+    lines = r.stdout.splitlines()
+    starts = [i for i, l in enumerate(lines) if l.startswith(PROMPT) and i > 0 and lines[i - 1].startswith("─")]
+    if len(starts) != 1:
+        return None
+    i = starts[0]
+    box = [lines[i][len(PROMPT):]]
+    for l in lines[i + 1:]:
+        if l.startswith("─"):
+            break
+        box.append(l.strip())
+    else:
+        return None  # 下の罫線がない（画面の端で切れている）
+    return "\n".join(box).rstrip()
 
 
 def alive(pid: int) -> bool:
@@ -116,6 +137,9 @@ def type_exit(addr: str, pid: int) -> str:
     そのためキーで打つ。打ったあと入力欄が /exit だけでなければ（人の下書きが残っていたなど）、
     打った 5 文字を消して閉じない。
     """
+    if input_line(addr) is None:
+        # 入力欄が画面にない（選ぶ画面が出ている、など）。1 文字も打たない
+        return "入力欄が画面に見つからないので、何も打たなかった"
     keys(addr, "/", "e", "x", "i", "t")
     time.sleep(1)
     line = input_line(addr)

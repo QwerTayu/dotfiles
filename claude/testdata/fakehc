@@ -54,7 +54,9 @@ elif cmd == "read":
     if t.get("dialog"):  # 入力欄の代わりに、選ぶ画面が出ている
         print(" 何かを選ぶ画面\n ❯ 1. Yes\n   2. No")
     else:
-        print(f"{rule}\n❯\xa0{t.get('input', '')}\n{rule}\n  Opus · auto mode on")
+        # below: 入力欄の 2 行目から下（複数行の下書きで、カーソルが 1 行目にあるとき）
+        below = "".join(f"  {l}\n" for l in t.get("below", []))
+        print(f"{rule}\n❯\xa0{t.get('input', '')}\n{below}{rule}\n  Opus · auto mode on")
 elif cmd == "keys":
     a, ks = rest[0], rest[1:]
     st["log"].append(["keys", a, *ks])

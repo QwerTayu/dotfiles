@@ -141,6 +141,32 @@ class Safety(Base):
         self.assertIn("候補 t7", out)
 
 
+class InputBox(Base):
+    """入力欄（上下が罫線で、❯ の次が NBSP の行）だけを見る。"""
+
+    def test_no_keys_when_a_dialog_is_shown(self):
+        # 入力欄の代わりに選ぶ画面が出ている。履歴の最後の依頼が /exit でも、そうでなくても、1 文字も打たない
+        self.term("t1", status="idle", days=10, dialog=True, history="/exit")
+        self.term("t2", status="done", days=10, dialog=True)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [])
+        self.assertEqual(self.keys_to(st, "t2"), [])
+
+    def test_no_enter_for_a_multiline_draft(self):
+        # 1 行目が空で、2 行目に下書きがある（カーソルは 1 行目）
+        self.term("t1", status="idle", days=10, below=["2 行目の大事な下書き"])
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertNotIn("submitted", st["terminals"]["t1"])
+
+    def test_no_enter_for_a_leading_space_draft(self):
+        self.term("t1", status="idle", days=10, input=" ")
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertEqual(st["terminals"]["t1"]["input"], " ")
+
+
 class Remote(Base):
     def test_remote_terminal_is_skipped(self):
         # 手元の t1 は作業中。その pid と同じ番号の pid を、別のマシンの claude が持っている
