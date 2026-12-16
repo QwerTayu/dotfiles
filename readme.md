@@ -360,6 +360,24 @@ launchctl kickstart -k gui/$(id -u)/com.qwertayu.cc-calendar                 # �
 launchctl bootout gui/$(id -u)/com.qwertayu.cc-calendar                      # 止める（次にログインするか setup.sh を実行すると、また動く）
 ```
 
+### close-stale-claude
+
+Herdr のペインで開いたままの Claude Code の会話のうち、7 日より長く使っていないものを閉じる（`claude/close-stale-sessions.py`）。
+launchd の `com.qwertayu.close-stale-claude` が、毎日 5:00 に `--apply` で動かす。スリープしていたら、起きたあとに 1 回動く。
+
+- 閉じるのは、状態が idle か done で、入力欄が空の会話だけ。Mac が 30 分以上触られていなければ閉じ、触られていればその日は候補をログに出すだけにする。
+- hc が状態を出していない claude（開き直したあとに状態を知らせていないもの）は閉じず、「状態が分からないので送らない（手で閉じる）」とログに出す。
+- 閉じた会話は、ログのセッション ID で `claude --resume <ID>` を打てば開き直せる。
+- ログは `~/Library/Logs/close-stale-claude.log`。「手で確かめる」と出た行は、その端末の入力欄に `/exit` が残っていないかを見る。
+- テストは `python3 -I claude/close_stale_sessions_test.py`（偽の hc に向けて動かすので、本物の会話には触らない）。
+
+```sh
+close-stale-claude                                                          # 閉じる候補を出すだけ（閉じない）
+close-stale-claude --days 14                                                # 14 日より長く使っていないものの候補を出す
+launchctl kickstart gui/$(id -u)/com.qwertayu.close-stale-claude            # 今すぐ 1 回動かす（--apply で閉じる）
+launchctl bootout gui/$(id -u)/com.qwertayu.close-stale-claude              # 止める（setup.sh を実行すると、また動く）
+```
+
 ### macOS の設定を変えたいとき
 
 `macos/macos.sh` に `defaults write` の行を追加して実行する。
