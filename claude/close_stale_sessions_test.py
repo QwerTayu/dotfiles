@@ -273,5 +273,32 @@ class CoreRunning(unittest.TestCase):
         self.assertFalse(css.core_running())
 
 
+class Plist(unittest.TestCase):
+    """launchd の plist のコマンドを、まっさらな HOME で動かす（新しい Mac で setup.sh した直後と同じ）。"""
+
+    def run_plist(self, home: Path) -> subprocess.CompletedProcess:
+        import plistlib
+        plist = plistlib.loads((HERE.parent / "launchd/com.qwertayu.close-stale-claude.plist").read_bytes())
+        return subprocess.run(plist["ProgramArguments"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                              capture_output=True, text=True, timeout=30)
+
+    def test_no_python_yet_exits_quietly(self):
+        with tempfile.TemporaryDirectory() as home:
+            r = self.run_plist(Path(home))
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_logs_folder_is_created(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            bin_ = home / ".local/bin"
+            bin_.mkdir(parents=True)
+            (bin_ / "python3").symlink_to(sys.executable)
+            script = bin_ / "close-stale-claude"
+            script.write_text("print('ran')\n")  # 本物は動かさない（本物の hc に届くため）
+            r = self.run_plist(home)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("ran", (home / "Library/Logs/close-stale-claude.log").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
