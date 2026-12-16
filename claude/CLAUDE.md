@@ -76,6 +76,7 @@
 # 他人の skill・plugin
 
 - 他人の skill は `claude plugin install`・`gh skill install`（`add`）・`npx skills add` で直接入れない。`~/dotfiles/claude/skills.txt` に「`owner/repo path/to/skill コミット`」の 1 行を足し、`~/dotfiles/setup-agent-skills.sh` で入れる（非公開のリポジトリの skill は、名前を公開しないよう `~/dotfiles-private/claude/skills.txt` に書く）。スクリプトが一時フォルダに入れて `skillspector scan --no-llm`（NVIDIA/SkillSpector）で調べ、点数が 50 を超えたら入れない。中身を読んで入れてよいとユーザーが決めたら、`SKILL_SCAN_ALLOW="<名前>"` を付けて実行し直す。
+- 点数が高い理由が、SkillSpector が読みきれなかったという指摘（AE1 の `static_parse_limit` など）のときは、読みきれなかったファイルを、サブエージェント（Sonnet）に分けて全行読ませる。1 人に 2000〜3000 行ほどを持たせ、ファイルが多ければ人数を増やす。頼むときは、全行を読むこと、コードを動かさないこと、通信・文字列からのコード実行・難読化・保存領域や環境の読み取り・決められた場所の外への書き込みを行番号つきで返すことを伝える。ファイルをまたぐところ（テンプレートに値を差し込む側、import 先）は自分で確かめ、結果を表にしてユーザーに見せてから、入れるかを聞く（2026-12-16。sprite-stacking で、63 点のうち 16 件がこの指摘だった）。
 - hooks などがあって plugin でしか入れられないものは、先に clone して `skillspector scan <フォルダ> --no-llm` をかけ、結果と中身の要点をユーザーに見せてから入れる。
 - `gh skill update` で更新した skill は調べ直されないので、更新したら `skillspector scan ~/.claude/skills/<名前> --no-llm` をかける。
 - `guard.py` の `check_gh_skill`・`check_npx_skills`（止める）と `check_plugin`・`check_gh_skill_update`・`check_copy_skill`（聞く）が、この道を通らない入れ方を見る。`check_copy_skill` は、`git clone`・`gh repo clone`・`cp`・`mv`・`rsync`・`ln` で `~/.claude/skills` に直接置く形を見る（自作の skill へのリンクは除く）。
