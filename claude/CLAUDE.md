@@ -37,8 +37,8 @@
      - そのときの使い方: `ls -t /Library/Logs/DiagnosticReports/JetsamEvent-*.ips` に、その時刻のレポートがあれば同じフォルダに写す。プロセスごとの使用量（rpages × pageSize）と largestProcess が入っている。12-14 のレポートでは OrbStack Helper の 1.3 GB が最大だった。レポートが書かれない日もある（12-16 はなかった）。
      - 今の使い方: `ps -axmo rss=,pid=,comm= | head -40 > ~/Library/Logs/herdr-tcc/mem-<日時>.txt`（使っている順。rss は KB）と `memory_pressure | tail -1 >> 同じファイル` で残す。
   3. 続けて、`log stream --level debug --style compact --predicate 'process == "tccd" OR (process == "kernel" AND eventMessage CONTAINS "System Policy")' > ~/Library/Logs/herdr-tcc/$(date +%Y%m%d-%H%M).log` を裏で（`run_in_background`）流す。
-  4. `ls ~/Documents/task-management-data` を打って拒否させ、`pkill -f 'log stream --level debug'` で止める。
-  5. 2 つのログの `herdr` と `deny` の行から、誰を責任者と見て何を返したかをユーザーに伝える。2 で残したメモリの記録から、止められたプロセスと、多く使っていたプロセスも伝える。そのあとで、フルディスクアクセスのオフ・オンで直してもらう。読めるようになったら、分かったことを上の knowledge に足す。
+  4. `ls ~/Documents/task-management-data` を打って拒否させ、`pkill -f '[l]og stream --level debug'` で止める。パターンは `[l]og` と書く（`log stream` のままだと、pkill を打った自分のシェルのコマンドにも当たり、そのコマンドごと止まる。12-16）。
+  5. 2 つのログの `herdr` と `deny` の行から、誰を責任者と見て何を返したかをユーザーに伝える。2 で残したメモリの記録から、止められたプロセスと、多く使っていたプロセスも伝える。そのあとで、フルディスクアクセスの Herdr Core と Herdr.app を、両方ともオフにしてからオンに戻してもらう（12-16 は Herdr Core だけでは直らず、Herdr.app も切り替えて直った）。読めるようになったら、分かったことを上の knowledge に足す。
 - space を作る・並べ替える前に、`~/dotfiles/herdr/readme.md` を読む。名前の付け方、グループの表し方（見出しの space）、並べ替え方が書いてある。
 - ブランチを切るときは、main のチェックアウトで `git switch -c` せず、`git worktree add ~/.herdr/worktrees/<repo>/<branch> -b <branch> origin/main` で worktree を切り、`herdr-app do space.new --name <短い名前> --folder <worktree> --focus false` で space にする。
 - `hc` を打つ前に、core が動いているかを `ps -axo command | grep -q '[h]erdr-core hold'` で確かめる（アプリの中では `pgrep` が core を見つけられない）。止まっていたら自分では起動せず、ユーザーに Herdr アプリを開いてもらう（claude の中から起動した core は claude の環境変数を持ち、アプリで開く claude の会話が保存されなくなる）。
