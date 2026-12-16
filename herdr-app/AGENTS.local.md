@@ -8,7 +8,7 @@
   - `mods/git-graph/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/git-graph/`（自作。今の space のリポジトリの履歴を枝の線つきで出す。コマンドパレットの「Git Graph」でタブとして開く。lazygit の代わり）
   - `mods/md-preview/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/md-preview/`（自作。Markdown を整形して出す。Marp は marp-cli で PNG にして、1 枚ずつ／縦に並べて見せる。ターミナルからは `mdview <ファイル>`）
   - `mods/files-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/files-qt/`（同梱の `files` の複製。Material Icon Theme のアイコンを付ける。アイコンと表は `install-icons.sh` が入れ、dotfiles には入れない）
-  - `mods/tabs-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/tabs-qt/`（同梱の `tabs` の複製。右上に Git Graph のパネルのボタン「Graph」を足す）
+  - `mods/tabs-qt/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/tabs-qt/`（同梱の `tabs` の複製。右上に Git Graph のパネルのボタン「Graph」を足す。`keys.json` の `layout:qt` の節で割り当てた Cmd+W（`tabs-qt.close-tab`）と Cmd+Shift+W（`tabs-qt.close-pane`）を受け取り、同梱の `confirm` のダイアログで確かめてからタブ・ペインを閉じる。キーを押し間違えて消さないため。mod の命令は表示中の mod にしか届かず、tabs-qt があるのは qt だけなので、`global` ではなく `layout:qt` に置く。ほかの layout では今までどおり確認なしで閉じる。2026-12-16）
   - `mods/open-choice/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/open-choice/`（自作。ローカルのパスを Cmd+クリックしたとき、既定のアプリで開くか Finder で場所を開くかを選ぶダイアログ。画像と PDF は、1 番に image-view・pdf-view で開くのが加わる）
   - `mods/image-view/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/image-view/`（自作。画像を見る。HEIC などは sips で PNG にする。ターミナルからは `imgview <ファイル>`）
   - `mods/pdf-view/main.js`・`mod.json` → `~/dotfiles/herdr-app/mods/pdf-view/`（自作。PDF を mutool で 1 ページずつ PNG にして見る。ターミナルからは `pdfview <ファイル>`）
@@ -18,7 +18,7 @@
 - 同梱の `spaces`・`tabs`・`files`・`main` は直接いじらない。直すときは `spaces-qt`・`tabs-qt`・`files-qt`・`qt` を直す。複製した元の版は `~/dotfiles/herdr-app/upstream.json` に控えてあり、`~/dotfiles/herdr-app/check-upstream.sh` が毎日比べて、変わったら通知する。
 - リンクしたファイルは、そのまま書き換えてよい（リンク先の dotfiles が変わる）。Herdr がアプリから書き換えても、リンクは切れない（2026-11-26 に確かめた）。
 - 新しく設定のファイル（`layouts/<name>.json`、`mods/<name>/`、`keys.json` など）を作ったり書き換えたりするときは、dotfiles に置いて `setup.sh` にリンクを足すかを、ユーザーに確かめる。
-- `keys.json` はリンクしていない。一度でも書き換えると、アプリを更新したときに新しい既定のキーが入らなくなるため。
+- `keys.json` はリンクしていない。一度でも書き換えると、アプリを更新したときに新しい既定のキーが入らなくなるため。ただし 2026-12-16 から、閉じる前の確認のために `layout:qt` の節を手で足してあり、もう書き換えたファイルになっている（新しい既定のキーは自動では入らない。見かけたら手で足す）。新しい Mac で足す手順は `~/dotfiles/readme.md` にある。
 - ターミナルの字体は UDEV Gothic NF（Brewfile の `font-udev-gothic-nf`）。HackGen Console NF は ⌘ ⇧ ① などのあいまいな幅の文字を全角で描き、Claude Code の 1 マスからはみ出して重なったため替えた（2026-11-26）。UDEV Gothic はこれらを 1 マスに収める。
 - 色は VS Code の Dark Modern に合わせている（Ghostty と同じ値。`~/dotfiles/readme.md` の「メモ」）。
 - herdr-core（`hc`）を、Claude Code の中から起動しない。core が止まっているときに `hc` を打つと、そのセッションの環境変数（`CLAUDE_CODE_CHILD_SESSION` など）を持った core が起動し、アプリで開く claude の会話が保存されなくなる。

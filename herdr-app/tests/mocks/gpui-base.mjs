@@ -11,3 +11,4 @@ export const v_virtual_list = (_id, n, heights, key, render) => {
 };
 export const Scrollbar = { vertical: () => el(), horizontal: () => el(), new: () => el() };
 export const VirtualListScrollHandle = { new: () => ({ offset: () => ({ x: 0, y: 0 }), scroll_to_item() {}, release() {} }) };
+export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };

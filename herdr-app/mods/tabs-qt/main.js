@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, layout, settings, focused, nextCommand } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -27,13 +27,56 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+// The pane whose name the tab shows: its agent, else its first pane.
+const leadOf = (tabId) => panes().find(p => p.tab === tabId && p.program?.agent) ?? panes().find(p => p.tab === tabId);
+
+// ペインの見出しと同じ名前（同梱の pane mod の render と同じ決め方）
+const paneLabel = (p) => p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    // keys.json の "tabs-qt.close-tab"・"tabs-qt.close-pane" で、閉じる前に確かめる
+    cx.spawn(async () => { for (;;) this.askClose(await nextCommand()); });
+  }
+
+  // 押した時点のタブ・ペインを ID で決めておく。ダイアログの間にフォーカスが動いても、別のものを閉じない
+  askClose(command) {
+    const f = focused();
+    if (!f) return;
+    const space = spaces().find((s) => s.id === f.space);
+    const tab = space?.tabs.find((t) => t.id === f.tab);
+    if (!tab) return;
+    const last = space.tabs.length === 1;
+    const pane = panes().find((p) => p.pane === f.pane);
+    const terms = panes().filter((p) => p.tab === tab.id && p.terminal).length;
+    let ask;
+    // 名前は、画面に出ている名前と同じにする（タブはタブバー、ペインは見出し）
+    if (command === "close-tab") {
+      ask = {
+        title: `タブ「${label(tab, leadOf(tab.id))}」を閉じますか？`,
+        // mod のペイン（Git Graph など）にはターミナルがないので、ターミナルのあるペインだけを数える
+        detail: `${terms ? `中の ${terms} 個のターミナルも終わります。` : ""}${last ? "最後のタブなので、space も閉じます。" : ""}`,
+        // 最後のタブのときだけ確認済みにする。ダイアログの間にほかのタブが閉じて最後になったら、アプリが space を閉じる前に聞く
+        command: { name: "tab.close", args: last ? { id: tab.id, confirmed: true } : { id: tab.id } },
+      };
+    } else if (command === "close-pane" && f.pane) {
+      const only = tab.panes === 1;
+      ask = {
+        title: `ペイン「${pane ? paneLabel(pane) : f.pane}」を閉じますか？`,
+        detail: `${pane?.terminal ? "このペインのターミナルが終わります。" : ""}${only ? (last ? "タブに 1 つだけのペインなので、タブと space も閉じます。" : "タブに 1 つだけのペインなので、タブも閉じます。") : ""}`,
+        // 最後のタブの 1 つだけのペインは、pane.close では確認なしに space を閉じられない（アプリが断る）ので、タブを閉じる
+        command: only && last ? { name: "tab.close", args: { id: tab.id, confirmed: true } } : { name: "pane.close", args: { pane: f.pane } },
+      };
+    }
+    if (!ask) return;
+    // 前のダイアログが開いたままなら閉じる（重ねると、閉じたあとに残った 1 枚で同じものをもう一度閉じかねない）。閉じたあとの ID を閉じても何も起きない
+    if (this.asking) closeOverlay(this.asking);
+    this.asking = openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 180, props: ask });
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -102,7 +145,7 @@ export default class Tabs extends View {
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c, i) => {
-      const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
+      const lead = leadOf(c.id);
       const program = lead?.program;
       const name = label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
