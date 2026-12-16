@@ -235,6 +235,17 @@ class LastActivity(Base):
         rc, exc, out, err, st = self.run_script()
         self.assertIn("候補 t3t", out)
 
+    def test_local_commands_count(self):
+        # 10 日前にやり取りし、12 時間前に /rename を打った会話は、使っている
+        self.term("t1", status="idle", days=10)
+        self.transcript("sid-t1-0000", [
+            {"type": "user", "timestamp": iso(10)},
+            {"type": "system", "subtype": "local_command",
+             "content": "<command-name>/rename</command-name>", "timestamp": iso(0.5)},
+        ])
+        rc, exc, out, err, st = self.run_script()
+        self.assertNotIn("t1", out)
+
     def test_newest_of_duplicate_transcripts_counts(self):
         # 同じセッション ID の記録が 2 つのプロジェクトにある。どちらが glob の先頭に来ても、新しい方で決める
         self.term("t6", status="idle", days=10, sid="sid-dup-0000")

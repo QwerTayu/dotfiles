@@ -6,8 +6,8 @@
 - 対象は herdr-core の端末のうち、前に出ているプログラムが claude で、状態が idle か done のもの。
   作業中（working）や、許可を待っている（blocked）会話には送らない。
 - 最後に使った時刻は、会話の記録（~/.claude/projects/*/<セッション ID>.jsonl）の中の、
-  やり取りの行（type が user・assistant）の最後の timestamp。
-  ファイルの更新日時や、ほかの行（system など）の時刻は使わない。herdr-core が再起動のあとに
+  使った行（type が user・assistant の行と、/rename などのコマンドの行）の最後の timestamp。
+  ファイルの更新日時や、ほかの system の行の時刻は使わない。herdr-core が再起動のあとに
   claude --resume で開き直したときや、Remote Control が切れたときに、人が触らなくても行が足されるため。
 - herdr-core が止まっていたら、何もしない（hc に core を起動させない。dotfiles の CLAUDE.md）。
 """
@@ -55,7 +55,7 @@ def hc_json(*args: str):
 
 
 def last_activity(transcript: Path) -> float | None:
-    """記録の中で、やり取り（user・assistant の行）の最後の timestamp（UNIX 秒）。なければ None。"""
+    """記録の中で、使った行（user・assistant と、人が打ったコマンド）の最後の timestamp（UNIX 秒）。なければ None。"""
     last = None
     with transcript.open(encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -66,7 +66,9 @@ def last_activity(transcript: Path) -> float | None:
                 kind, ts = row.get("type"), row.get("timestamp")
             except (json.JSONDecodeError, AttributeError):
                 continue
-            if kind not in ACTIVITY_TYPES or not isinstance(ts, str):
+            # /rename・/model など、人が打ったコマンドは system の行（subtype が local_command）で残る
+            used = kind in ACTIVITY_TYPES or (kind == "system" and row.get("subtype") == "local_command")
+            if not used or not isinstance(ts, str):
                 continue
             try:
                 t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
