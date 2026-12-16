@@ -30,7 +30,8 @@ dotfiles/
 │   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
 │   ├── com.qwertayu.cctag-spoke-nutmeg.plist  同上（NUTMEG の Hub につなぐ 2 つ目の Spoke）
 │   ├── com.qwertayu.cctag-update.plist        同上（毎日 4:00 に cctag の main から Spoke を作り直す）
-│   └── com.qwertayu.cc-calendar.plist         同上（ログインしたときに cc-calendar を裏で起動する）
+│   ├── com.qwertayu.cc-calendar.plist         同上（ログインしたときに cc-calendar を裏で起動する）
+│   └── com.qwertayu.close-stale-claude.plist  同上（毎日 5:00 に close-stale-claude を動かす）
 ├── vscode/
 │   ├── settings.json       → ~/Library/Application Support/Code/User/settings.json
 │   ├── keybindings.json    → ~/Library/Application Support/Code/User/keybindings.json
@@ -40,6 +41,8 @@ dotfiles/
 │   ├── claude.sh           → ~/.local/bin/claude（フォルダの mise.local.toml の CLAUDE_ACCOUNT を見て、個人は ~/.claude、TMLlab は ~/.claude-tmllab で claude を起動する）
 │   ├── settings.json       → ~/.claude/settings.json
 │   ├── CLAUDE.md           → ~/.claude/CLAUDE.md
+│   ├── close-stale-sessions.py → ~/.local/bin/close-stale-claude（Herdr のペインで開いたまま 7 日より長く使っていない claude を、Mac が 30 分以上触られていないときに、入力欄に /exit を打って閉じる。状態の分からない claude は閉じずにログに出す。既定は候補を出すだけで、--apply で閉じる。launchd が毎日実行）
+│   ├── close_stale_sessions_test.py  close-stale-sessions.py を偽の hc（testdata/fakehc）に向けて動かすテスト
 │   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す）
 │   ├── hooks/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
