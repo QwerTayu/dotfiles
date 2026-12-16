@@ -222,5 +222,15 @@ class Log(Base):
         self.assertNotIn("未送信のメモ", out + err)
 
 
+class Args(Base):
+    def test_bad_days_are_rejected_before_hc(self):
+        self.term("t1", status="idle", days=1 / 1440)  # 1 分前に使った会話
+        for bad in ("nan", "inf", "-1"):
+            rc, exc, out, err, st = self.run_script("--days", bad, "--apply")
+            self.assertIsInstance(exc, SystemExit, bad)
+            self.assertNotEqual(exc.code, 0, bad)
+            self.assertEqual(st["log"], [], bad)
+
+
 if __name__ == "__main__":
     unittest.main()

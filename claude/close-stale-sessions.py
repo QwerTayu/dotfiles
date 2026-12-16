@@ -14,6 +14,7 @@
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -155,9 +156,20 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
     return False
 
 
+def days_arg(text: str) -> float:
+    """--days の値。nan・inf・負の数は断る（nan だと、どの会話も古く見える）。"""
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"数ではない: {text}")
+    if not math.isfinite(v) or v < 0:
+        raise argparse.ArgumentTypeError(f"0 以上の有限の数にする: {text}")
+    return v
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--days", type=float, default=7, help="この日数より長く使っていない会話を閉じる（既定 7）")
+    ap.add_argument("--days", type=days_arg, default=7, help="この日数より長く使っていない会話を閉じる（既定 7）")
     ap.add_argument("--apply", action="store_true", help="候補に /exit を送る（付けなければ出すだけ）")
     args = ap.parse_args()
 
