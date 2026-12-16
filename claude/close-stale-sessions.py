@@ -300,6 +300,9 @@ def main() -> int:
     ap.add_argument("--days", type=days_arg, default=7, help="この日数より長く使っていない会話を閉じる（既定 7）")
     ap.add_argument("--apply", action="store_true", help="候補に /exit を送る（付けなければ出すだけ）")
     args = ap.parse_args()
+    # launchd は標準出力と標準エラーを同じログに足す。標準出力がまとめて書かれると行の順番が入れ替わるので、1 行ずつ書く
+    if hasattr(sys.stdout, "reconfigure"):  # テストで StringIO に向けているときは、ない
+        sys.stdout.reconfigure(line_buffering=True)
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     if not core_running():

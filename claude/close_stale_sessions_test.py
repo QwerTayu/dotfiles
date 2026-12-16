@@ -465,6 +465,31 @@ class LogFormat(Base):
         rc, exc, out, err, st = self.run_script()
         self.assertIn("0123abcd-4567-89ef-0123-456789abcdef", out)
 
+    def test_lines_stay_in_order_in_one_file(self):
+        # launchd と同じく、標準出力と標準エラーを 1 つのファイルに足す。起きた順に並ぶか
+        self.term("t1", status="idle", days=10)               # 閉じる（標準出力）
+        self.term("t2", status="idle", days=10, input="abc")  # 閉じない（標準エラー）
+        self.term("t3", status="idle", days=10)               # 閉じる（標準出力）
+        self.state.write_text(json.dumps({"terminals": self.terms, "log": []}))
+        runner = self.tmp / "runner.py"
+        runner.write_text(
+            "import importlib.util, sys\n"
+            "from pathlib import Path\n"
+            f"spec = importlib.util.spec_from_file_location('css', {str(SCRIPT)!r})\n"
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+            f"m.HC = {str(FAKE)!r}\n"
+            f"m.SESSIONS = Path({str(self.tmp / 'sessions')!r}); m.PROJECTS = Path({str(self.tmp / 'projects')!r})\n"
+            "m.core_running = lambda: True\n"
+            "m.user_idle_seconds = lambda: 3600.0\n"
+            "sys.argv = ['x', '--apply']; sys.exit(m.main())\n"
+        )
+        log = self.tmp / "log.txt"
+        with log.open("a") as f:
+            subprocess.run([sys.executable, "-I", str(runner)], stdout=f, stderr=subprocess.STDOUT, check=True,
+                           env={**os.environ, "FAKEHC_STATE": str(self.state)})
+        kinds = [l.split()[2] for l in log.read_text().splitlines()]
+        self.assertEqual(kinds, ["閉じた", "閉じなかった", "閉じた", "2"], log.read_text())
+
 
 class Log(Base):
     def test_draft_is_not_written_to_the_log(self):
