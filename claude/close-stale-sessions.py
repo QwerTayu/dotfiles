@@ -162,8 +162,8 @@ def type_exit(addr: str, pid: int) -> str:
     """入力欄に /exit を 1 文字ずつ打って Enter を押す。
 
     hc send は本文を <hc from=...> のメッセージとして届けるので、/exit がコマンドにならず会話のターンが進む。
-    そのためキーで打つ。打ったあと入力欄が /exit だけでなければ（人の下書きが残っていたなど）、
-    打った 5 文字を消して閉じない。
+    そのためキーで打つ。打ったあと入力欄が /exit だけでなければ閉じない。
+    入力欄の末尾が自分の打った /exit だと確かめられたときだけ、その 5 文字を消す。
     """
     if someone_here():
         return "人が Mac を触り始めたので、何も打たなかった"
@@ -174,9 +174,12 @@ def type_exit(addr: str, pid: int) -> str:
     time.sleep(1)
     line = input_line(addr)
     if line != "/exit":
-        keys(addr, *["backspace"] * 5)
         # 入力欄の中身（人の下書き）はログに書かない
-        return "入力欄が /exit だけにならなかった（下書きがある、読めなかった、など）ので、打った分を消した"
+        if line is not None and line.endswith("/exit"):
+            keys(addr, *["backspace"] * 5)  # 下書きの後ろに足した 5 文字だけを消す
+            return "入力欄に下書きがあったので、打った /exit を消した"
+        # 末尾が /exit でない（打っているあいだに人が足した）・読めない。消すと人の文字を消しうるので、何も押さない
+        return "入力欄が思った形にならなかったので、何も消さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"
     # 状態を見てから打ち終えるまでに、会話が動き出した・許可を待ち始めたかもしれない。Enter の直前に見直す
     d = hc_json("get", addr)
     now = (d.get("status") or {}).get("state")

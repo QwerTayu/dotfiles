@@ -195,6 +195,54 @@ class UserPresent(Base):
         self.assertGreaterEqual(v, 0.0)
 
 
+class NoBlindBackspace(Base):
+    """打ったあと、入力欄の末尾が自分の打った /exit だと確かめられたときだけ消す。"""
+
+    def typing_during_wait(self, addr, text):
+        """/exit を打ったあとの 1 秒の待ちのあいだに、人が入力欄に text を足す（時計を差し替える）。"""
+        state = self.state
+
+        def sleep(_):
+            st = json.loads(state.read_text())
+            st["terminals"][addr]["input"] += text
+            state.write_text(json.dumps(st))
+            sleep_hook[0] = time.sleep  # 1 回だけ足す
+
+        sleep_hook = [sleep]
+        self.css.time = type("Clock", (), {"time": staticmethod(time.time),
+                                           "sleep": staticmethod(lambda s: sleep_hook[0](s))})
+
+    def test_user_text_after_exit_is_not_deleted(self):
+        self.term("t1", status="idle", days=10)
+        self.typing_during_wait("t1", "追記")
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertNotIn(["backspace"] * 5, self.keys_to(st, "t1"))
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertEqual(st["terminals"]["t1"]["input"], "/exit追記")  # 人の「追記」は残る
+        self.assertIn("手で", err)
+
+    def test_unreadable_screen_after_typing_is_not_deleted(self):
+        self.term("t1", status="idle", days=10)
+        state = self.state
+
+        def sleep(_):  # 打ったあと、画面が読めなくなる
+            st = json.loads(state.read_text())
+            st["terminals"]["t1"]["read_fail"] = True
+            state.write_text(json.dumps(st))
+
+        self.css.time = type("Clock", (), {"time": staticmethod(time.time), "sleep": staticmethod(sleep)})
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT])
+
+    def test_draft_before_exit_is_restored(self):
+        self.term("t1", status="idle", days=10, input="abc")
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT, ["backspace"] * 5])
+        self.assertEqual(st["terminals"]["t1"]["input"], "abc")
+
+
 class Unreported(Base):
     def test_claude_without_state_is_logged_but_not_closed(self):
         # hc ls の agent が bash、状態が null でも、前に出ているのは claude（本物の t1n・t23 と同じ形）
