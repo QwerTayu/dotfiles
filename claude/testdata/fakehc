@@ -35,6 +35,11 @@ elif cmd == "get":
     st["log"].append(["get", a])
     save()
     t = st["terminals"].get(a)
+    if t is not None:
+        t["gets"] = t.get("gets", 0) + 1
+        if t["gets"] == 2 and "append_on_second_get" in t:  # Enter の直前の見直しのあいだに、人が文字を足した
+            t["input"] = t.get("input", "") + t.pop("append_on_second_get")
+        save()
     if t is None or t.get("get_fail"):
         print(json.dumps({"error": {"kind": "not_found", "message": f"no terminal {a}"}}), file=sys.stderr)
         sys.exit(3)

@@ -243,6 +243,49 @@ class NoBlindBackspace(Base):
         self.assertEqual(st["terminals"]["t1"]["input"], "abc")
 
 
+class RecheckBeforeEnter(Base):
+    """Enter の直前に、記録の時刻・状態・入力欄を見直す。見直しに失敗したら、打った /exit を残さない。"""
+
+    def on_wait(self, fn):
+        self.css.time = type("Clock", (), {"time": staticmethod(time.time), "sleep": staticmethod(lambda s: fn())})
+
+    def test_used_while_typing_is_not_closed(self):
+        pid = self.term("t1", status="done", days=10)
+
+        def used():  # 記録を読んだあと、会話が使われた
+            with (self.tmp / "projects/p/sid-t1-0000.jsonl").open("a") as f:
+                f.write(json.dumps({"type": "assistant", "timestamp": iso(0)}) + "\n")
+
+        self.on_wait(used)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertEqual(st["terminals"]["t1"]["input"], "")
+        self.assertTrue(self.css.alive(pid))
+
+    def test_failed_recheck_leaves_no_exit(self):
+        self.term("t1", status="idle", days=10)
+
+        def gone():
+            st = json.loads(self.state.read_text())
+            st["terminals"]["t1"]["get_fail"] = True
+            self.state.write_text(json.dumps(st))
+
+        self.on_wait(gone)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertEqual(st["terminals"]["t1"]["input"], "")
+
+    def test_text_added_during_recheck_is_not_sent(self):
+        self.term("t1", status="idle", days=10, append_on_second_get="追記")
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertNotIn("submitted", st["terminals"]["t1"])
+        self.assertEqual(st["terminals"]["t1"]["input"], "/exit追記")
+
+
 class Unreported(Base):
     def test_claude_without_state_is_logged_but_not_closed(self):
         # hc ls の agent が bash、状態が null でも、前に出ているのは claude（本物の t1n・t23 と同じ形）

@@ -158,7 +158,18 @@ def alive(pid: int) -> bool:
     return True
 
 
-def type_exit(addr: str, pid: int) -> str:
+def undo_exit(addr: str) -> str:
+    """打った /exit を消す。入力欄がちょうど /exit のときだけ消す（ほかの形なら、人の文字を消しうるので触らない）。"""
+    try:
+        if input_line(addr) == "/exit":
+            keys(addr, *["backspace"] * 5)
+            return "打った /exit は消した"
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"打った /exit を消せなかった（{type(e).__name__}。手で確かめる）"
+    return "入力欄が /exit だけではなかったので、何も消さなかった（手で確かめる）"
+
+
+def type_exit(addr: str, pid: int, still_stale) -> str:
     """入力欄に /exit を 1 文字ずつ打って Enter を押す。
 
     hc send は本文を <hc from=...> のメッセージとして届けるので、/exit がコマンドにならず会話のターンが進む。
@@ -180,13 +191,24 @@ def type_exit(addr: str, pid: int) -> str:
             return "入力欄に下書きがあったので、打った /exit を消した"
         # 末尾が /exit でない（打っているあいだに人が足した）・読めない。消すと人の文字を消しうるので、何も押さない
         return "入力欄が思った形にならなかったので、何も消さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"
-    # 状態を見てから打ち終えるまでに、会話が動き出した・許可を待ち始めたかもしれない。Enter の直前に見直す
-    d = hc_json("get", addr)
-    now = (d.get("status") or {}).get("state")
-    if (d.get("foreground") or {}).get("pid") != pid or now not in ("idle", "done"):
-        if input_line(addr) == "/exit":
-            keys(addr, *["backspace"] * 5)
-        return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった"
+    # 状態と記録を見てから打ち終えるまでに、会話が使われた・動き出した・許可を待ち始めたかもしれない。
+    # Enter の直前に、状態・記録の時刻・入力欄を見直す
+    try:
+        d = hc_json("get", addr)
+        now = (d.get("status") or {}).get("state")
+        moved = (d.get("foreground") or {}).get("pid") != pid
+        stale = still_stale()
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+        return f"Enter の前の見直しに失敗したので、Enter を押さなかった（{type(e).__name__}）。{undo_exit(addr)}"
+    if moved:
+        return f"打っているあいだに前のプログラムが変わったので、Enter を押さなかった。{undo_exit(addr)}"
+    if now not in ("idle", "done"):
+        return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった。{undo_exit(addr)}"
+    if not stale:
+        return f"打っているあいだに会話が使われたので、Enter を押さなかった。{undo_exit(addr)}"
+    if input_line(addr) != "/exit":
+        # 見直しのあいだに人が文字を足した。消すと人の文字を消しうるので、何も押さない
+        return "見直しのあいだに入力欄が変わったので、何も押さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"
     keys(addr, "enter")
     for _ in range(20):
         time.sleep(0.5)
@@ -226,7 +248,11 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
         # 人が使っているあいだに打つと、人の入力と混ざる。今日は候補を出すだけにする
         print(f"{stamp} 候補 {label}: 人が {int(user_idle_seconds() // 60)} 分前に Mac を触ったので、閉じなかった")
         return False
-    result = type_exit(addr, fg["pid"])
+    def still_stale() -> bool:  # Enter の直前に、記録を読み直して見る
+        ts = [t for t in map(last_activity, transcripts) if t is not None]
+        return bool(ts) and max(ts) < limit
+
+    result = type_exit(addr, fg["pid"], still_stale)
     if result == "closed":
         print(f"{stamp} 閉じた {label}")
         return True
