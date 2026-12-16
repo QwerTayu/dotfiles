@@ -136,7 +136,7 @@ def stop_reason(d: dict) -> str | None:
 
 def start_context(d: dict) -> str | None:
     """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。"""
-    if d.get("source", "clear") != "clear":
+    if d.get("source") != "clear":
         return None
     folder = state_dir() / folder_key(d.get("cwd") or os.getcwd())
     if not folder.is_dir():

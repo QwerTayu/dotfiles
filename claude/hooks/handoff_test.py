@@ -134,6 +134,17 @@ class HandoffTest(unittest.TestCase):
         # 1 度読み込ませたら、次の /clear では読み込ませない
         self.assertIsNone(self.run_hook("start", {"session_id": "s3", "source": "clear", "cwd": self.cwd}))
 
+    def test_start_needs_clear_source(self):
+        folder = self.state / "-Users-x-proj"
+        folder.mkdir(parents=True)
+        doc = folder / "a.md"
+        doc.write_text("資料")
+        for payload in ({"session_id": "s2", "cwd": self.cwd},
+                        {"session_id": "s2", "source": "startup", "cwd": self.cwd},
+                        {"session_id": "s2", "source": "compact", "cwd": self.cwd}):
+            self.assertIsNone(self.run_hook("start", payload))
+        self.assertTrue(doc.exists())
+
     def test_start_ignores_other_folder_and_old_docs(self):
         folder = self.state / "-Users-x-proj"
         folder.mkdir(parents=True)
