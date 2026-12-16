@@ -42,6 +42,7 @@ dotfiles/
 │   ├── settings.json       → ~/.claude/settings.json
 │   ├── CLAUDE.md           → ~/.claude/CLAUDE.md
 │   ├── close-stale-sessions.py → ~/.local/bin/close-stale-claude（Herdr のペインで開いたまま 7 日より長く使っていない claude を、入力欄に /exit を打って閉じる。既定は候補を出すだけで、--apply で閉じる。launchd が毎日実行）
+│   ├── close_stale_sessions_test.py  close-stale-sessions.py を偽の hc（testdata/fakehc）に向けて動かすテスト
 │   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す）
 │   ├── hooks/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
