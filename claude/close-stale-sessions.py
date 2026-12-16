@@ -82,8 +82,10 @@ def session_of(pid: int) -> tuple[str | None, list[Path]]:
     info = SESSIONS / f"{pid}.json"
     if not info.exists():
         return None, []
-    sid = json.loads(info.read_text()).get("sessionId")
-    if not sid:
+    data = json.loads(info.read_text(encoding="utf-8", errors="replace"))
+    sid = data.get("sessionId") if isinstance(data, dict) else None
+    # 文字列でない・空・パスの区切りを含む ID は、記録を探さない（glob が別の場所に当たらないように）
+    if not isinstance(sid, str) or not sid or any(c in sid for c in "/*?[]") or sid.startswith("."):
         return None, []
     return sid, sorted(PROJECTS.glob(f"*/{sid}.jsonl"))
 

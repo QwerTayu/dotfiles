@@ -197,12 +197,17 @@ class OneFailure(Base):
         self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
 
     def test_broken_session_file_does_not_stop_the_rest(self):
-        pid = self.term("t1", status="idle", days=10)
-        (self.tmp / "sessions" / f"{pid}.json").write_text("{壊れた")
-        self.term("t2", status="idle", days=10)
-        rc, exc, out, err, st = self.run_script("--apply")
-        self.assertIsNone(exc)
-        self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
+        for broken in ("{壊れた", "null", "[]", '{"sessionId": 12345}', '{"sessionId": "../x"}'):
+            with self.subTest(broken=broken):
+                self.terms.clear()
+                pid = self.term("t1", status="idle", days=10)
+                (self.tmp / "sessions" / f"{pid}.json").write_text(broken)
+                (self.tmp / "projects/p/12345.jsonl").write_text(json.dumps({"type": "user", "timestamp": iso(10)}) + "\n")
+                self.term("t2", status="idle", days=10)
+                rc, exc, out, err, st = self.run_script("--apply")
+                self.assertIsNone(exc)
+                self.assertEqual(self.keys_to(st, "t1"), [])
+                self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
 
 
 class StateChanged(Base):
