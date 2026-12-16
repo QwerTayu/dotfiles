@@ -67,6 +67,14 @@ class HandoffTest(unittest.TestCase):
         self.size("s1", 200_000)
         self.assertIsNone(self.stop("s1", self.transcript(assistant(100_000), assistant(190_000, sidechain=True))))
 
+    def test_compact_resets_usage(self):
+        # compact のあとの最初の Stop では、そのターンの応答がまだ記録にない。compact の前の値で差し戻さない
+        self.size("s1", 200_000)
+        path = self.transcript(assistant(170_000), {"type": "system", "subtype": "compact_boundary"},
+                               {"type": "user", "message": {"content": "要約"}})
+        self.assertIsNone(self.stop("s1", path))
+        self.assertFalse((self.state / "asked" / "s1").exists())  # 1 回きりの印も使わない
+
     def test_no_size_does_nothing(self):
         self.assertIsNone(self.stop("s1", self.transcript(assistant(190_000))))
 

@@ -50,17 +50,22 @@ def folder_key(cwd: str) -> str:
 
 
 def used_tokens(path: str) -> int | None:
-    """会話の記録の、最後のメインの応答が読んだトークン数（入力・キャッシュの書き込み・読み込み）。"""
+    """会話の記録の、最後のメインの応答が読んだトークン数（入力・キャッシュの書き込み・読み込み）。
+
+    compact（compact_boundary の行）のあとに応答がなければ None。compact の前の値は、もう今の使用量ではない。
+    """
     last = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
-            if '"usage"' not in line:
+            if '"usage"' not in line and '"compact_boundary"' not in line:
                 continue
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
-            if e.get("type") == "assistant" and not e.get("isSidechain"):
+            if e.get("subtype") == "compact_boundary":
+                last = None
+            elif e.get("type") == "assistant" and not e.get("isSidechain"):
                 u = (e.get("message") or {}).get("usage")
                 if isinstance(u, dict):
                     last = u
