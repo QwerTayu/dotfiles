@@ -5,9 +5,10 @@
 
 - 対象は herdr-core の端末のうち、前に出ているプログラムが claude で、状態が idle か done のもの。
   作業中（working）や、許可を待っている（blocked）会話には送らない。
-- 最後に使った時刻は、会話の記録（~/.claude/projects/*/<セッション ID>.jsonl）の中の最後の timestamp。
-  ファイルの更新日時は使わない。herdr-core が再起動のあとに claude --resume で開き直すと、
-  時刻のない行が書き足されて更新日時が新しくなるため。
+- 最後に使った時刻は、会話の記録（~/.claude/projects/*/<セッション ID>.jsonl）の中の、
+  やり取りの行（type が user・assistant）の最後の timestamp。
+  ファイルの更新日時や、ほかの行（system など）の時刻は使わない。herdr-core が再起動のあとに
+  claude --resume で開き直したときや、Remote Control が切れたときに、人が触らなくても行が足されるため。
 - herdr-core が止まっていたら、何もしない（hc に core を起動させない。dotfiles の CLAUDE.md）。
 """
 
@@ -24,6 +25,7 @@ HOME = Path.home()
 HC = str(HOME / ".local/bin/hc")
 SESSIONS = HOME / ".claude/sessions"  # ~/.claude-tmllab の sessions・projects もここへのリンク
 PROJECTS = HOME / ".claude/projects"
+ACTIVITY_TYPES = ("user", "assistant")  # 人か Claude がやり取りした行
 
 
 def core_running() -> bool:
@@ -39,17 +41,18 @@ def hc_json(*args: str):
 
 
 def last_activity(transcript: Path) -> float | None:
-    """記録の中で最後の timestamp（UNIX 秒）。時刻のある行がなければ None。"""
+    """記録の中で、やり取り（user・assistant の行）の最後の timestamp（UNIX 秒）。なければ None。"""
     last = None
     with transcript.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"timestamp"' not in line:
                 continue
             try:
-                ts = json.loads(line).get("timestamp")
+                row = json.loads(line)
+                kind, ts = row.get("type"), row.get("timestamp")
             except (json.JSONDecodeError, AttributeError):
                 continue
-            if not isinstance(ts, str):
+            if kind not in ACTIVITY_TYPES or not isinstance(ts, str):
                 continue
             try:
                 t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()

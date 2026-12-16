@@ -191,5 +191,19 @@ class StateChanged(Base):
             self.assertEqual(st["terminals"][a]["input"], "", a)  # 打った /exit は消してある
 
 
+class LastActivity(Base):
+    def test_system_lines_do_not_count(self):
+        self.term("t3t", status="idle", days=10)
+        self.transcript("sid-t3t-0000", [
+            {"type": "user", "timestamp": iso(10.8)},
+            {"type": "assistant", "timestamp": iso(10.8)},
+            # claude --resume で開き直したときや、Remote Control が切れたときに、人が触らなくても足される行
+            {"type": "bridge-session"},
+            {"type": "system", "subtype": "informational", "content": "Artifact comment monitor", "timestamp": iso(1.9)},
+        ])
+        rc, exc, out, err, st = self.run_script()
+        self.assertIn("候補 t3t", out)
+
+
 if __name__ == "__main__":
     unittest.main()
