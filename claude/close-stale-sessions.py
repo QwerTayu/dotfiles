@@ -201,7 +201,8 @@ def type_exit(addr: str, pid: int, still_stale) -> str:
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
         return f"Enter の前の見直しに失敗したので、Enter を押さなかった（{type(e).__name__}）。{undo_exit(addr)}"
     if moved:
-        return f"打っているあいだに前のプログラムが変わったので、Enter を押さなかった。{undo_exit(addr)}"
+        # 別のプログラムにキーを送らない。claude の入力欄に残った /exit は、claude ごと終わっている
+        return "打っているあいだに前のプログラムが変わったので、何も押さなかった"
     if now not in ("idle", "done"):
         return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった。{undo_exit(addr)}"
     if not stale:

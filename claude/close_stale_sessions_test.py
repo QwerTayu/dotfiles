@@ -277,6 +277,20 @@ class RecheckBeforeEnter(Base):
         self.assertNotIn(["enter"], self.keys_to(st, "t1"))
         self.assertEqual(st["terminals"]["t1"]["input"], "")
 
+    def test_no_keys_to_another_program(self):
+        # 打っているあいだに claude が終わり、別のプログラム（vim）が前に出た
+        self.term("t1", status="idle", days=10)
+
+        def replaced():
+            st = json.loads(self.state.read_text())
+            st["terminals"]["t1"].update(fg_name="vim", pid=1)
+            self.state.write_text(json.dumps(st))
+
+        self.on_wait(replaced)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT])  # vim には何も送らない
+
     def test_text_added_during_recheck_is_not_sent(self):
         self.term("t1", status="idle", days=10, append_on_second_get="追記")
         rc, exc, out, err, st = self.run_script("--apply")
