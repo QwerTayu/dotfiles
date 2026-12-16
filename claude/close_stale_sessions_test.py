@@ -55,6 +55,7 @@ class Base(unittest.TestCase):
         self.css.SESSIONS = self.tmp / "sessions"
         self.css.PROJECTS = self.tmp / "projects"
         self.css.core_running = lambda: True
+        self.css.user_idle_seconds = lambda: 3600.0  # 人は 1 時間触っていない
         self._env = os.environ.get("FAKEHC_STATE")
         os.environ["FAKEHC_STATE"] = str(self.state)
 
@@ -165,6 +166,33 @@ class InputBox(Base):
         rc, exc, out, err, st = self.run_script("--apply")
         self.assertNotIn(["enter"], self.keys_to(st, "t1"))
         self.assertEqual(st["terminals"]["t1"]["input"], " ")
+
+
+class UserPresent(Base):
+    def test_no_keys_while_someone_uses_the_mac(self):
+        self.css.user_idle_seconds = lambda: 60.0  # 1 分前にキーボードかマウスを触った
+        self.term("t1", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual([e for e in st["log"] if e[0] == "keys"], [])
+        self.assertIn("候補 t1", out)
+        self.assertIn("0 個を閉じた", out)
+
+    def test_stops_when_someone_comes_back_midway(self):
+        # 1 つ目を閉じたあとで、人が戻ってきた
+        seen = iter([3600.0, 3600.0, 5.0, 5.0, 5.0])
+        self.css.user_idle_seconds = lambda: next(seen)
+        self.term("t1", status="idle", days=10)
+        self.term("t2", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(st["terminals"]["t1"]["submitted"], ["/exit"])
+        self.assertEqual(self.keys_to(st, "t2"), [])
+
+    def test_real_idle_time_reads_a_number(self):
+        v = load().user_idle_seconds()
+        self.assertIsInstance(v, float)
+        self.assertGreaterEqual(v, 0.0)
 
 
 class Unreported(Base):

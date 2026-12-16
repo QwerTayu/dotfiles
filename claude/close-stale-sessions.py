@@ -124,6 +124,30 @@ def input_line(addr: str) -> str | None:
     return "\n".join(box).rstrip()
 
 
+IDLE_SECONDS = 30 * 60  # キーボードとマウスがこれだけ触られていないときだけ、端末に打つ
+
+
+def user_idle_seconds() -> float:
+    """Mac のキーボードとマウスが最後に触られてからの秒数（ioreg の HIDIdleTime）。読めなければ 0（触っている扱い）。"""
+    try:
+        out = subprocess.run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4", "-r", "-k", "HIDIdleTime"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    for line in out.splitlines():
+        if '"HIDIdleTime"' in line:
+            try:
+                return int(line.rsplit("=", 1)[1].strip()) / 1e9
+            except ValueError:
+                return 0.0
+    return 0.0
+
+
+def someone_here() -> bool:
+    """人が Mac を使っているか。使っていれば、打ったキーが人の入力と混ざりうるので、打たない。"""
+    return user_idle_seconds() < IDLE_SECONDS
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -141,6 +165,8 @@ def type_exit(addr: str, pid: int) -> str:
     そのためキーで打つ。打ったあと入力欄が /exit だけでなければ（人の下書きが残っていたなど）、
     打った 5 文字を消して閉じない。
     """
+    if someone_here():
+        return "人が Mac を触り始めたので、何も打たなかった"
     if input_line(addr) is None:
         # 入力欄が画面にない（選ぶ画面が出ている、など）。1 文字も打たない
         return "入力欄が画面に見つからないので、何も打たなかった"
@@ -192,6 +218,10 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
         return False
     if not apply:
         print(f"{stamp} 候補 {label}")
+        return False
+    if someone_here():
+        # 人が使っているあいだに打つと、人の入力と混ざる。今日は候補を出すだけにする
+        print(f"{stamp} 候補 {label}: 人が {int(user_idle_seconds() // 60)} 分前に Mac を触ったので、閉じなかった")
         return False
     result = type_exit(addr, fg["pid"])
     if result == "closed":
