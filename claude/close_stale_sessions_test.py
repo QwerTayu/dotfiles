@@ -232,5 +232,46 @@ class Args(Base):
             self.assertEqual(st["log"], [], bad)
 
 
+class CoreRunning(unittest.TestCase):
+    """偽の ps で、core_running が holder（herdr-core hold）だけを見つけるか。"""
+
+    def fake_ps(self, procs: dict[int, tuple[str, str]]):
+        """procs は {pid: (comm, args)}。-axo pid=,comm= と -o args= -p <pid> だけに答える ps を作る。"""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = Path(tmp.name) / "procs.json"
+        data.write_text(json.dumps({str(k): v for k, v in procs.items()}))
+        ps = Path(tmp.name) / "ps"
+        ps.write_text(
+            "#!/usr/bin/env -S python3 -I\n"
+            "import json, sys\n"
+            f"procs = json.load(open({str(data)!r}))\n"
+            "a = sys.argv[1:]\n"
+            "if a[:2] == ['-axo', 'pid=,comm=']:\n"
+            "    for pid, (comm, _) in procs.items(): print(f'{int(pid):5d} {comm}')\n"
+            "elif a[:2] == ['-o', 'args=']:\n"
+            "    print(procs[a[3]][1])\n"
+        )
+        ps.chmod(0o755)
+        css = load()
+        css.PS = str(ps)
+        return css
+
+    def test_other_programs_arguments_do_not_count(self):
+        css = self.fake_ps({500: ("/opt/homebrew/bin/rg", "rg herdr-core hold readme.md"),
+                            501: ("/usr/bin/grep", "grep -q [h]erdr-core hold")})
+        self.assertFalse(css.core_running())
+
+    def test_holder_counts(self):
+        comm = "/Users/x/.local/share/herdr-core/active/Herdr Core.app/Contents/MacOS/herdr-core"
+        css = self.fake_ps({1054: ("/Users/x/.local/bin/herdr-core", "/Users/x/.local/bin/herdr-core --hc-launchd /tmp/r"),
+                            1101: (comm, f"{comm} hold --socket /x.sock")})
+        self.assertTrue(css.core_running())
+
+    def test_core_without_holder_does_not_count(self):
+        css = self.fake_ps({1054: ("/Users/x/.local/bin/herdr-core", "/Users/x/.local/bin/herdr-core --hc-launchd /tmp/r")})
+        self.assertFalse(css.core_running())
+
+
 if __name__ == "__main__":
     unittest.main()

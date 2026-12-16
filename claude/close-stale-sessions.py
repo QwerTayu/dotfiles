@@ -24,14 +24,27 @@ from pathlib import Path
 
 HOME = Path.home()
 HC = str(HOME / ".local/bin/hc")
+PS = "/bin/ps"
 SESSIONS = HOME / ".claude/sessions"  # ~/.claude-tmllab の sessions・projects もここへのリンク
 PROJECTS = HOME / ".claude/projects"
 ACTIVITY_TYPES = ("user", "assistant")  # 人か Claude がやり取りした行
 
 
 def core_running() -> bool:
-    out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
-    return any("herdr-core hold" in line for line in out.splitlines())
+    """herdr-core が動いているか。実行ファイルが herdr-core で、サブコマンドが hold のプロセスを探す。
+
+    コマンドの文字列に「herdr-core hold」が入っているかだけで見ると、ほかのプログラムの引数
+    （rg 'herdr-core hold' など）にも当たる。実行ファイル（comm）を先に絞り、その引数の頭を見る。
+    """
+    procs = subprocess.run([PS, "-axo", "pid=,comm="], capture_output=True, text=True).stdout
+    for line in procs.splitlines():
+        pid, _, comm = line.strip().partition(" ")
+        if not comm.endswith("/herdr-core"):
+            continue
+        args = subprocess.run([PS, "-o", "args=", "-p", pid], capture_output=True, text=True).stdout.strip()
+        if args == f"{comm} hold" or args.startswith(f"{comm} hold "):
+            return True
+    return False
 
 
 def hc_json(*args: str):
