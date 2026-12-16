@@ -158,15 +158,32 @@ def alive(pid: int) -> bool:
     return True
 
 
-def undo_exit(addr: str) -> str:
-    """打った /exit を消す。入力欄がちょうど /exit のときだけ消す（ほかの形なら、人の文字を消しうるので触らない）。"""
+def same_claude(addr: str, pid: int) -> bool:
+    """前に出ているのが、打ち始めたときと同じ claude か。読めなければ False（別のプログラムかもしれない）。"""
     try:
-        if input_line(addr) == "/exit":
-            keys(addr, *["backspace"] * 5)
+        fg = hc_json("get", addr).get("foreground") or {}
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return fg.get("pid") == pid and fg.get("name") == "claude"
+
+
+def erase_exit(addr: str, pid: int) -> bool:
+    """打った /exit の 5 文字を Backspace で消す。前に出ているのが同じ claude だと確かめられたときだけ送る。"""
+    if not same_claude(addr, pid):
+        return False
+    keys(addr, *["backspace"] * 5)
+    return True
+
+
+def undo_exit(addr: str, pid: int) -> str:
+    """打った /exit を消す。入力欄がちょうど /exit で、前に出ているのが同じ claude のときだけ消す
+    （ほかの形なら人の文字を、別のプログラムならそのプログラムを触りうるので、触らない）。"""
+    try:
+        if input_line(addr) == "/exit" and erase_exit(addr, pid):
             return "打った /exit は消した"
     except (OSError, subprocess.SubprocessError) as e:
         return f"打った /exit を消せなかった（{type(e).__name__}。手で確かめる）"
-    return "入力欄が /exit だけではなかったので、何も消さなかった（手で確かめる）"
+    return "打った /exit を消せるか確かめられなかったので、何も消さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"
 
 
 def type_exit(addr: str, pid: int, still_stale) -> str:
@@ -187,8 +204,9 @@ def type_exit(addr: str, pid: int, still_stale) -> str:
     if line != "/exit":
         # 入力欄の中身（人の下書き）はログに書かない
         if line is not None and line.endswith("/exit"):
-            keys(addr, *["backspace"] * 5)  # 下書きの後ろに足した 5 文字だけを消す
-            return "入力欄に下書きがあったので、打った /exit を消した"
+            if erase_exit(addr, pid):  # 下書きの後ろに足した 5 文字だけを消す
+                return "入力欄に下書きがあったので、打った /exit を消した"
+            return "入力欄に下書きがあったが、前のプログラムが変わったか確かめられず、何も消さなかった（手で確かめる）"
         # 末尾が /exit でない（打っているあいだに人が足した）・読めない。消すと人の文字を消しうるので、何も押さない
         return "入力欄が思った形にならなかったので、何も消さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"
     # 状態と記録を見てから打ち終えるまでに、会話が使われた・動き出した・許可を待ち始めたかもしれない。
@@ -199,14 +217,14 @@ def type_exit(addr: str, pid: int, still_stale) -> str:
         moved = (d.get("foreground") or {}).get("pid") != pid
         stale = still_stale()
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
-        return f"Enter の前の見直しに失敗したので、Enter を押さなかった（{type(e).__name__}）。{undo_exit(addr)}"
+        return f"Enter の前の見直しに失敗したので、Enter を押さなかった（{type(e).__name__}）。{undo_exit(addr, pid)}"
     if moved:
         # 別のプログラムにキーを送らない。claude の入力欄に残った /exit は、claude ごと終わっている
         return "打っているあいだに前のプログラムが変わったので、何も押さなかった"
     if now not in ("idle", "done"):
-        return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった。{undo_exit(addr)}"
+        return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった。{undo_exit(addr, pid)}"
     if not stale:
-        return f"打っているあいだに会話が使われたので、Enter を押さなかった。{undo_exit(addr)}"
+        return f"打っているあいだに会話が使われたので、Enter を押さなかった。{undo_exit(addr, pid)}"
     if input_line(addr) != "/exit":
         # 見直しのあいだに人が文字を足した。消すと人の文字を消しうるので、何も押さない
         return "見直しのあいだに入力欄が変わったので、何も押さなかった（入力欄に /exit が残っているかもしれない。手で確かめる）"

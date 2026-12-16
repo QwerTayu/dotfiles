@@ -264,6 +264,22 @@ class RecheckBeforeEnter(Base):
         self.assertTrue(self.css.alive(pid))
 
     def test_failed_recheck_leaves_no_exit(self):
+        # 見直しの hc get が 1 回だけ失敗した。同じ claude だと確かめ直せたので、打った /exit を消す
+        self.term("t1", status="idle", days=10)
+
+        def flaky():
+            st = json.loads(self.state.read_text())
+            st["terminals"]["t1"]["get_fail_once"] = True
+            self.state.write_text(json.dumps(st))
+
+        self.on_wait(flaky)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
+        self.assertEqual(st["terminals"]["t1"]["input"], "")
+
+    def test_unconfirmable_terminal_keeps_exit_and_says_so(self):
+        # 見直しの hc get が失敗し続ける。前に出ているのが同じ claude か分からないので、何も送らず、手で確かめるよう出す
         self.term("t1", status="idle", days=10)
 
         def gone():
@@ -274,8 +290,8 @@ class RecheckBeforeEnter(Base):
         self.on_wait(gone)
         rc, exc, out, err, st = self.run_script("--apply")
         self.assertIsNone(exc)
-        self.assertNotIn(["enter"], self.keys_to(st, "t1"))
-        self.assertEqual(st["terminals"]["t1"]["input"], "")
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT])
+        self.assertIn("手で確かめる", err)
 
     def test_no_keys_to_another_program(self):
         # 打っているあいだに claude が終わり、別のプログラム（vim）が前に出た
@@ -290,6 +306,27 @@ class RecheckBeforeEnter(Base):
         rc, exc, out, err, st = self.run_script("--apply")
         self.assertIsNone(exc)
         self.assertEqual(self.keys_to(st, "t1"), [EXIT])  # vim には何も送らない
+
+    def replace_with_vim(self, **extra):
+        st = json.loads(self.state.read_text())
+        st["terminals"]["t1"].update(fg_name="vim", pid=1, **extra)
+        self.state.write_text(json.dumps(st))
+
+    def test_no_backspace_to_another_program_after_a_draft(self):
+        # 下書きのある claude に /exit を打った直後、claude が終わって vim が前に出た（画面には「下書き/exit」が残る）
+        self.term("t1", status="idle", days=10, input="下書き")
+        self.on_wait(self.replace_with_vim)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT])
+
+    def test_no_backspace_to_another_program_when_recheck_fails(self):
+        # /exit を打ったあと、前のプログラムが変わり、見直しの hc get も失敗した（画面には「/exit」が残る）
+        self.term("t1", status="idle", days=10)
+        self.on_wait(lambda: self.replace_with_vim(get_fail=True))
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [EXIT])
 
     def test_text_added_during_recheck_is_not_sent(self):
         self.term("t1", status="idle", days=10, append_on_second_get="追記")
