@@ -130,6 +130,8 @@ def main() -> int:
         if term.get("agent") != "claude-code" or term.get("state") != "live":
             continue
         addr = term["address"]
+        if "/" in addr:  # 別のマシンの端末（nida/t3）。pid は向こうのもので、手元の記録とは合わない
+            continue
         d = hc_json("get", addr)
         fg = d.get("foreground") or {}
         state = (d.get("status") or {}).get("state")

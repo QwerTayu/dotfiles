@@ -1,0 +1,157 @@
+"""close-stale-sessions.py を、偽の hc（testdata/fakehc）と仮の sessions・projects に向けて動かすテスト。
+本物の herdr-core・本物の ~/.claude には触れない。
+
+  python3 -I claude/close_stale_sessions_test.py -v
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "close-stale-sessions.py"
+FAKE = HERE / "testdata/fakehc"
+EXIT = ["/", "e", "x", "i", "t"]
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("css", SCRIPT)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def orphan_sleep() -> int:
+    """テストのプロセスの子にならない sleep を作る（子だと、終わってもゾンビで残り kill(pid, 0) が通るため）。"""
+    out = subprocess.run(["/bin/sh", "-c", "sleep 300 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True)
+    return int(out.stdout.strip())
+
+
+def iso(days_ago: float) -> str:
+    t = time.time() - days_ago * 86400
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        (self.tmp / "sessions").mkdir()
+        (self.tmp / "projects/p").mkdir(parents=True)
+        self.state = self.tmp / "state.json"
+        self.terms = {}
+        self.pids = []
+        self.css = load()
+        self.css.HC = str(FAKE)
+        self.css.SESSIONS = self.tmp / "sessions"
+        self.css.PROJECTS = self.tmp / "projects"
+        self.css.core_running = lambda: True
+        self._env = os.environ.get("FAKEHC_STATE")
+        os.environ["FAKEHC_STATE"] = str(self.state)
+
+    def tearDown(self):
+        for p in self.pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(p, signal.SIGKILL)
+        if self._env is None:
+            os.environ.pop("FAKEHC_STATE", None)
+        else:
+            os.environ["FAKEHC_STATE"] = self._env
+        self._tmp.cleanup()
+
+    def transcript(self, sid: str, lines: list[dict], project: str = "p"):
+        d = self.tmp / "projects" / project
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{sid}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
+
+    def term(self, addr, *, status="idle", days=10.0, input="", agent="claude-code", pid=None, sid=None,
+             session_file=True, **extra):
+        if pid is None:
+            pid = orphan_sleep()
+            self.pids.append(pid)
+        sid = sid or f"sid-{addr.replace('/', '-')}-0000"
+        if session_file:
+            (self.tmp / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid}))
+            self.transcript(sid, [{"type": "user", "timestamp": iso(days)}, {"type": "mode"}])
+        self.terms[addr] = {"agent": agent, "status": status, "pid": pid, "cwd": f"/work/{addr}", "input": input, **extra}
+        return pid
+
+    def run_script(self, *argv):
+        self.state.write_text(json.dumps({"terminals": self.terms, "log": []}))
+        out, err = io.StringIO(), io.StringIO()
+        old = sys.argv
+        sys.argv = ["close-stale-claude", *argv]
+        exc = None
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = self.css.main()
+        except BaseException as e:  # スクリプトが落ちたら、そのまま記録する（argparse の SystemExit も）
+            rc, exc = None, e
+        finally:
+            sys.argv = old
+        st = json.loads(self.state.read_text())
+        return rc, exc, out.getvalue(), err.getvalue(), st
+
+    @staticmethod
+    def keys_to(st, addr):
+        return [e[2:] for e in st["log"] if e[0] == "keys" and e[1] == addr]
+
+
+class Safety(Base):
+    """キーが届くのは「idle か done」かつ「7 日より古い」会話だけ。
+    Enter が押されるのは、打ったあとの入力欄が /exit だけのときだけ。"""
+
+    def test_only_stale_idle_empty_sessions_get_enter(self):
+        p = {}
+        p["working"] = self.term("t1", status="working", days=10)
+        p["blocked"] = self.term("t2", status="blocked", days=10)
+        p["error"] = self.term("t3", status="error", days=10)
+        p["recent"] = self.term("t4", status="idle", days=6.9)
+        p["draft"] = self.term("t5", status="idle", days=10, input="abc")
+        p["empty_idle"] = self.term("t7", status="idle", days=10)
+        p["empty_done"] = self.term("t8", status="done", days=7.1)
+        p["shell"] = self.term("t9", status=None, agent="bash", fg_name="bash", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(rc, 0)
+        for a in ("t1", "t2", "t3", "t4", "t9"):
+            self.assertEqual(self.keys_to(st, a), [], a)
+        self.assertNotIn(["enter"], self.keys_to(st, "t5"))
+        self.assertEqual(st["terminals"]["t5"]["input"], "abc")
+        for a in ("t7", "t8"):
+            self.assertEqual(st["terminals"][a]["submitted"], ["/exit"], a)
+        time.sleep(0.2)
+        alive = {k: self.css.alive(v) for k, v in p.items()}
+        self.assertEqual({k for k, v in alive.items() if not v}, {"empty_idle", "empty_done"})
+        self.assertIn("2 個を閉じた", out)
+
+    def test_without_apply_sends_no_keys(self):
+        self.term("t7", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script()
+        self.assertEqual([e for e in st["log"] if e[0] == "keys"], [])
+        self.assertIn("候補 t7", out)
+
+
+class Remote(Base):
+    def test_remote_terminal_is_skipped(self):
+        # 手元の t1 は作業中。その pid と同じ番号の pid を、別のマシンの claude が持っている
+        pid = self.term("t1", status="working", days=10)
+        self.terms["nida/t9"] = {"agent": "claude-code", "status": "idle", "pid": pid, "cwd": "/home/x",
+                                 "input": "", "remote": True}
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "nida/t9"), [])
+        self.assertNotIn(["get", "nida/t9"], st["log"])
+
+
+if __name__ == "__main__":
+    unittest.main()

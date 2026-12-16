@@ -1,0 +1,83 @@
+#!/usr/bin/env -S python3 -I
+"""close_stale_sessions_test.py が使う偽の hc。本物の herdr-core には触れない。
+
+状態は環境変数 FAKEHC_STATE の JSON ファイルに持つ。
+  {"terminals": {"t1": {"agent": "claude-code", "state": "live", "status": "idle", "fg_name": "claude",
+                        "pid": 123, "cwd": "/x", "input": "", "keys_fail": false, "get_fail": false,
+                        "read_fail": false, "dialog": false, "history": "...",
+                        "status_after_keys": "blocked"}},
+   "log": [["get", "t1"], ["keys", "t1", "/", "e", ...], ...]}
+"""
+import json
+import os
+import signal
+import sys
+
+path = os.environ["FAKEHC_STATE"]
+with open(path) as f:
+    st = json.load(f)
+args = [a for a in sys.argv[1:] if a != "--json"]
+cmd, rest = args[0], args[1:]
+
+
+def save():
+    with open(path, "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+
+
+if cmd == "ls":
+    print(json.dumps({"terminals": [
+        {"address": a, "agent": t.get("agent", "claude-code"), "state": t.get("state", "live"), "cwd": t.get("cwd")}
+        for a, t in st["terminals"].items()
+    ], "hidden_finished": 0, "machines": []}))
+elif cmd == "get":
+    a = rest[0]
+    st["log"].append(["get", a])
+    save()
+    t = st["terminals"].get(a)
+    if t is None or t.get("get_fail"):
+        print(json.dumps({"error": {"kind": "not_found", "message": f"no terminal {a}"}}), file=sys.stderr)
+        sys.exit(3)
+    status = t.get("status")
+    print(json.dumps({
+        "address": a, "cwd": t.get("cwd"), "state": t.get("state", "live"),
+        "foreground": {"name": t.get("fg_name", "claude"), "pid": t.get("pid"), "argv": ["claude"]},
+        "status": ({"app": "claude-code", "state": status} if status else None),
+    }))
+elif cmd == "read":
+    t = st["terminals"][rest[0]]
+    if t.get("read_fail"):
+        print(json.dumps({"error": {"kind": "io", "message": "read failed"}}), file=sys.stderr)
+        sys.exit(1)
+    rule = "─" * 40
+    print(f"❯ {t.get('history', '前のターンの依頼')}\n\n⏺ 前のターンの返事\n")
+    if t.get("dialog"):  # 入力欄の代わりに、選ぶ画面が出ている
+        print(" 何かを選ぶ画面\n ❯ 1. Yes\n   2. No")
+    else:
+        print(f"{rule}\n❯\xa0{t.get('input', '')}\n{rule}\n  Opus · auto mode on")
+elif cmd == "keys":
+    a, ks = rest[0], rest[1:]
+    st["log"].append(["keys", a, *ks])
+    t = st["terminals"][a]
+    if t.get("keys_fail"):
+        save()
+        print(json.dumps({"error": {"kind": "finished", "message": "terminal finished"}}), file=sys.stderr)
+        sys.exit(11)
+    for k in ks:
+        if t.get("dialog"):
+            continue
+        if k == "backspace":
+            t["input"] = t.get("input", "")[:-1]
+        elif k == "enter":
+            t.setdefault("submitted", []).append(t.get("input", ""))
+            if t.get("input") == "/exit" and t.get("pid") and not t.get("remote"):
+                os.kill(t["pid"], signal.SIGTERM)
+            t["input"] = ""
+        else:
+            t["input"] = t.get("input", "") + k
+    if "status_after_keys" in t and "enter" not in ks:  # 打っているあいだに、会話の状態が変わった
+        t["status"] = t.pop("status_after_keys")
+    save()
+else:
+    print(f"fake hc: unknown {cmd}", file=sys.stderr)
+    sys.exit(2)
