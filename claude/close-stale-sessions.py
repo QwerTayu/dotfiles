@@ -195,9 +195,14 @@ def type_exit(addr: str, pid: int, still_stale) -> str:
     """
     if someone_here():
         return "人が Mac を触り始めたので、何も打たなかった"
-    if input_line(addr) is None:
+    before = input_line(addr)
+    if before is None:
         # 入力欄が画面にない（選ぶ画面が出ている、など）。1 文字も打たない
         return "入力欄が画面に見つからないので、何も打たなかった"
+    if before:
+        # 下書きか、薄く出る提案の文字（画面では見分けられない）。下書きのカーソルが途中にあると、
+        # /exit が下書きの途中に入って戻せないので、1 文字も打たない（中身はログに書かない）
+        return "入力欄に文字がある（下書きか提案）ので、何も打たなかった"
     keys(addr, "/", "e", "x", "i", "t")
     time.sleep(1)
     line = input_line(addr)

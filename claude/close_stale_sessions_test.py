@@ -236,11 +236,18 @@ class NoBlindBackspace(Base):
         self.assertIsNone(exc)
         self.assertEqual(self.keys_to(st, "t1"), [EXIT])
 
-    def test_draft_before_exit_is_restored(self):
-        self.term("t1", status="idle", days=10, input="abc")
-        rc, exc, out, err, st = self.run_script("--apply")
-        self.assertEqual(self.keys_to(st, "t1"), [EXIT, ["backspace"] * 5])
-        self.assertEqual(st["terminals"]["t1"]["input"], "abc")
+    def test_draft_is_not_touched(self):
+        # 入力欄に文字がある（下書きか、薄く出る提案）。カーソルが途中にあると /exit が下書きの途中に入るので、1 文字も打たない
+        for draft in ("abc", "あとで送る依頼", 'Try "how do I log an error?"'):
+            with self.subTest(draft=draft):
+                self.terms.clear()
+                self.term("t1", status="idle", days=10, input=draft)
+                rc, exc, out, err, st = self.run_script("--apply")
+                self.assertIsNone(exc)
+                self.assertEqual(self.keys_to(st, "t1"), [])
+                self.assertEqual(st["terminals"]["t1"]["input"], draft)
+                self.assertIn("入力欄に文字がある", err)
+                self.assertNotIn(draft, out + err)  # 中身はログに書かない
 
 
 class RecheckBeforeEnter(Base):
@@ -313,8 +320,9 @@ class RecheckBeforeEnter(Base):
         self.state.write_text(json.dumps(st))
 
     def test_no_backspace_to_another_program_after_a_draft(self):
-        # 下書きのある claude に /exit を打った直後、claude が終わって vim が前に出た（画面には「下書き/exit」が残る）
-        self.term("t1", status="idle", days=10, input="下書き")
+        # 空白だけの下書き（打つ前は空に見える）に /exit を打った直後、claude が終わって vim が前に出た
+        # （画面には「 /exit」が残り、末尾の /exit を消す枝を通る）
+        self.term("t1", status="idle", days=10, input=" ")
         self.on_wait(self.replace_with_vim)
         rc, exc, out, err, st = self.run_script("--apply")
         self.assertIsNone(exc)
