@@ -58,6 +58,13 @@ class HandoffTest(unittest.TestCase):
         self.assertIn("/clear は自分で打たない", out["reason"])
         self.assertIsNone(self.stop("s1", path))  # 2 回目は差し戻さない
 
+    def test_exactly_threshold_does_nothing(self):
+        # 「80% を超えたら」なので、ちょうど 80% では差し戻さない
+        self.size("s1", 200_000)
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(160_000))))
+        self.size("s2", 200_000)
+        self.assertEqual(self.stop("s2", self.transcript(assistant(160_001)))["decision"], "block")
+
     def test_uses_window_size(self):
         # 100 万の窓なら、16.5 万トークンでは差し戻さない
         self.size("s1", 1_000_000)

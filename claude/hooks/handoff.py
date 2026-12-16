@@ -117,7 +117,7 @@ def stop_reason(d: dict) -> str | None:
     if not size or tokens is None:
         return None
     pct = tokens * 100 / size
-    if pct < threshold():
+    if pct <= threshold():  # 「超えたら」。ちょうどでは差し戻さない
         return None
     out = state_dir() / folder_key(d.get("cwd") or os.getcwd()) / f"{datetime.now():%Y%m%d-%H%M}-{sid[:8]}.md"
     asked.parent.mkdir(parents=True, exist_ok=True)
