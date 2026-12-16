@@ -214,5 +214,13 @@ class LastActivity(Base):
         self.assertNotIn("t6", out)
 
 
+class Log(Base):
+    def test_draft_is_not_written_to_the_log(self):
+        self.term("t1", status="idle", days=10, input="未送信のメモ")
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIn("閉じなかった t1", err)
+        self.assertNotIn("未送信のメモ", out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

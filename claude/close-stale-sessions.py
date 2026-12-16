@@ -107,7 +107,8 @@ def type_exit(addr: str, pid: int) -> str:
     line = input_line(addr)
     if line != "/exit":
         keys(addr, *["backspace"] * 5)
-        return f"入力欄が /exit だけにならなかった（{line!r}）ので、打った分を消した"
+        # 入力欄の中身（人の下書き）はログに書かない
+        return "入力欄が /exit だけにならなかった（下書きがある、読めなかった、など）ので、打った分を消した"
     # 状態を見てから打ち終えるまでに、会話が動き出した・許可を待ち始めたかもしれない。Enter の直前に見直す
     d = hc_json("get", addr)
     now = (d.get("status") or {}).get("state")
