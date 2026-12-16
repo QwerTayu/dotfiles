@@ -245,6 +245,19 @@ class LastActivity(Base):
         self.assertNotIn("t6", out)
 
 
+class Boundary(Base):
+    def test_exactly_seven_days_is_not_stale(self):
+        now = 1_800_000_000.0  # 秒の端数がない時刻に止める
+        clock = type("Clock", (), {"time": staticmethod(lambda: now), "sleep": staticmethod(time.sleep)})
+        self.css.time = clock
+        self.term("t1", status="idle", days=0)
+        stamp = datetime.fromtimestamp(now - 7 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.transcript("sid-t1-0000", [{"type": "user", "timestamp": stamp}])
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(self.keys_to(st, "t1"), [])  # 「7 日より長く」なので、ちょうど 7 日は閉じない
+
+
 class Log(Base):
     def test_draft_is_not_written_to_the_log(self):
         self.term("t1", status="idle", days=10, input="未送信のメモ")

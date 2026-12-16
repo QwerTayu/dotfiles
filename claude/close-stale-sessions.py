@@ -177,7 +177,7 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
         return False
     times = [t for t in map(last_activity, transcripts) if t is not None]
     last = max(times) if times else None  # どれか 1 つでも新しければ、使っている
-    if last is None or last > limit:
+    if last is None or last >= limit:  # ちょうど --days 日は、まだ閉じない
         return False
     days = (time.time() - last) / 86400
     label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
