@@ -65,9 +65,11 @@ def used_tokens(path: str) -> int | None:
                 continue
             if e.get("subtype") == "compact_boundary":
                 last = None
-            elif e.get("type") == "assistant" and not e.get("isSidechain"):
-                u = (e.get("message") or {}).get("usage")
-                if isinstance(u, dict):
+            elif e.get("type") == "assistant" and not e.get("isSidechain") and not e.get("isApiErrorMessage"):
+                m = e.get("message") or {}
+                u = m.get("usage")
+                # <synthetic> は API エラーや中断のときに Claude Code が書く行。使用量が 0 で、今の使用量ではない
+                if isinstance(u, dict) and m.get("model") != "<synthetic>":
                     last = u
     if last is None:
         return None

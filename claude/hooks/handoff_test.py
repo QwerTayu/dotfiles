@@ -75,6 +75,13 @@ class HandoffTest(unittest.TestCase):
         self.assertIsNone(self.stop("s1", path))
         self.assertFalse((self.state / "asked" / "s1").exists())  # 1 回きりの印も使わない
 
+    def test_ignores_synthetic_usage(self):
+        # API エラーや中断のときの行（model が <synthetic>、使用量は 0）で、直前の値を消さない
+        self.size("s1", 200_000)
+        synthetic = {"type": "assistant", "isApiErrorMessage": True,
+                     "message": {"model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}}
+        self.assertEqual(self.stop("s1", self.transcript(assistant(170_000), synthetic))["decision"], "block")
+
     def test_no_size_does_nothing(self):
         self.assertIsNone(self.stop("s1", self.transcript(assistant(190_000))))
 
