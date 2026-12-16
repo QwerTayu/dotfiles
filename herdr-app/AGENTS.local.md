@@ -18,7 +18,7 @@
 - 同梱の `spaces`・`tabs`・`files`・`main` は直接いじらない。直すときは `spaces-qt`・`tabs-qt`・`files-qt`・`qt` を直す。複製した元の版は `~/dotfiles/herdr-app/upstream.json` に控えてあり、`~/dotfiles/herdr-app/check-upstream.sh` が毎日比べて、変わったら通知する。
 - リンクしたファイルは、そのまま書き換えてよい（リンク先の dotfiles が変わる）。Herdr がアプリから書き換えても、リンクは切れない（2026-11-26 に確かめた）。
 - 新しく設定のファイル（`layouts/<name>.json`、`mods/<name>/`、`keys.json` など）を作ったり書き換えたりするときは、dotfiles に置いて `setup.sh` にリンクを足すかを、ユーザーに確かめる。
-- `keys.json` はリンクしていない。一度でも書き換えると、アプリを更新したときに新しい既定のキーが入らなくなるため。
+- `keys.json` はリンクしていない。一度でも書き換えると、アプリを更新したときに新しい既定のキーが入らなくなるため。ただし 2026-12-16 から、閉じる前の確認のために `layout:qt` の節を手で足してあり、もう書き換えたファイルになっている（新しい既定のキーは自動では入らない。見かけたら手で足す）。新しい Mac で足す手順は `~/dotfiles/readme.md` にある。
 - ターミナルの字体は UDEV Gothic NF（Brewfile の `font-udev-gothic-nf`）。HackGen Console NF は ⌘ ⇧ ① などのあいまいな幅の文字を全角で描き、Claude Code の 1 マスからはみ出して重なったため替えた（2026-11-26）。UDEV Gothic はこれらを 1 マスに収める。
 - 色は VS Code の Dark Modern に合わせている（Ghostty と同じ値。`~/dotfiles/readme.md` の「メモ」）。
 - herdr-core（`hc`）を、Claude Code の中から起動しない。core が止まっているときに `hc` を打つと、そのセッションの環境変数（`CLAUDE_CODE_CHILD_SESSION` など）を持った core が起動し、アプリで開く claude の会話が保存されなくなる。

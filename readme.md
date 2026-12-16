@@ -427,6 +427,13 @@ git push
   （同じフォルダに、アプリが書く状態のファイルや同梱の mod が溜まるため）。アプリの Settings で変えても、リンクは切れずに dotfiles の
   `settings.json` が書き換わる（ズームを変えたときも書き換わるので、差分が出たらコミットするか戻す）。
   `keys.json` はリンクしない（一度でも書き換えると、アプリを更新したときに新しい既定のキーが入らなくなるため）。
+  ただし、Cmd+W・Cmd+Shift+W で閉じる前に確かめるため、手元の `keys.json` に次の節を足してある（2026-12-16）。新しい Mac では、
+  アプリを一度開いて `keys.json` ができてから、同じ節を手で足す。これで手元の `keys.json` は書き換えたものになったので、アプリを更新して
+  新しい既定のキーが出ても自動では入らない。アプリの更新の内容で新しいキーを見かけたら、手で足す。
+
+  ```json
+  "layout:qt": { "cmd-w": "tabs-qt.close-tab", "cmd-shift-w": "tabs-qt.close-pane" }
+  ```
 - Herdr アプリの mod を複製して直したもの: 同梱の `spaces`（サイドバーの space の一覧）を `spaces-qt` に、`tabs`（タブバー）を `tabs-qt` に、layout の `main` を `qt` に複製した。
   `tabs-qt` は、右上の Files・Changes のボタンの右に「Graph」を足し、右のパネルで自作の Git Graph を開けるようにしたもの。
   `files-qt` は同梱の `files`（Files のパネル）の複製で、ファイルとフォルダに VS Code の Material Icon Theme の色付きのアイコンを付ける（cybertron288/herdr-mods の file-icons を参考に、自分で書いた）。
