@@ -153,5 +153,31 @@ class Remote(Base):
         self.assertNotIn(["get", "nida/t9"], st["log"])
 
 
+class OneFailure(Base):
+    def test_keys_failure_does_not_stop_the_rest(self):
+        self.term("t1", status="idle", days=10, keys_fail=True)  # get のあとで終わった端末（hc keys が exit 11）
+        self.term("t2", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertIn("t1", err)
+        self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
+
+    def test_get_failure_does_not_stop_the_rest(self):
+        self.term("t1", status="idle", days=10, get_fail=True)  # ls のあとで消えた端末（hc get が exit 3）
+        self.term("t2", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertIn("t1", err)
+        self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
+
+    def test_broken_session_file_does_not_stop_the_rest(self):
+        pid = self.term("t1", status="idle", days=10)
+        (self.tmp / "sessions" / f"{pid}.json").write_text("{壊れた")
+        self.term("t2", status="idle", days=10)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
+
+
 if __name__ == "__main__":
     unittest.main()

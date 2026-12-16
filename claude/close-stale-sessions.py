@@ -113,6 +113,36 @@ def type_exit(addr: str, pid: int) -> str:
     return "Enter を押したが、10 秒たっても claude が終わらない"
 
 
+def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
+    """端末 1 つを見て、閉じる候補なら出すか閉じる。閉じたら True。"""
+    d = hc_json("get", addr)
+    fg = d.get("foreground") or {}
+    state = (d.get("status") or {}).get("state")
+    if fg.get("name") != "claude" or not fg.get("pid"):
+        return False
+    sid, transcript = session_of(fg["pid"])
+    if transcript is None:
+        print(f"{stamp} {addr} 記録が見つからないので飛ばす（pid {fg['pid']}、セッション {sid}）")
+        return False
+    last = last_activity(transcript)
+    if last is None or last > limit:
+        return False
+    days = (time.time() - last) / 86400
+    label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
+    if state not in ("idle", "done"):
+        print(f"{stamp} {label}: 状態が {state} なので送らない")
+        return False
+    if not apply:
+        print(f"{stamp} 候補 {label}")
+        return False
+    result = type_exit(addr, fg["pid"])
+    if result == "closed":
+        print(f"{stamp} 閉じた {label}")
+        return True
+    print(f"{stamp} 閉じなかった {label}: {result}", file=sys.stderr)
+    return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--days", type=float, default=7, help="この日数より長く使っていない会話を閉じる（既定 7）")
@@ -132,32 +162,11 @@ def main() -> int:
         addr = term["address"]
         if "/" in addr:  # 別のマシンの端末（nida/t3）。pid は向こうのもので、手元の記録とは合わない
             continue
-        d = hc_json("get", addr)
-        fg = d.get("foreground") or {}
-        state = (d.get("status") or {}).get("state")
-        if fg.get("name") != "claude" or not fg.get("pid"):
-            continue
-        sid, transcript = session_of(fg["pid"])
-        if transcript is None:
-            print(f"{stamp} {addr} 記録が見つからないので飛ばす（pid {fg['pid']}、セッション {sid}）")
-            continue
-        last = last_activity(transcript)
-        if last is None or last > limit:
-            continue
-        days = (time.time() - last) / 86400
-        label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
-        if state not in ("idle", "done"):
-            print(f"{stamp} {label}: 状態が {state} なので送らない")
-            continue
-        if not args.apply:
-            print(f"{stamp} 候補 {label}")
-            continue
-        result = type_exit(addr, fg["pid"])
-        if result == "closed":
-            closed += 1
-            print(f"{stamp} 閉じた {label}")
-        else:
-            print(f"{stamp} 閉じなかった {label}: {result}", file=sys.stderr)
+        try:
+            closed += handle(addr, args.apply, limit, stamp)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+            # ls のあとで端末が消えた・記録が壊れていた、など。この端末は飛ばし、残りを続ける
+            print(f"{stamp} {addr} を飛ばした: {type(e).__name__}: {e}", file=sys.stderr)
     if args.apply:
         print(f"{stamp} {closed} 個を閉じた")
     return 0
