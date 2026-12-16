@@ -3,6 +3,7 @@
 <!--
   毎日 5:00 に、Herdr のペインで開いたまま 7 日より長く使っていない claude を /exit で閉じる
   （claude/close-stale-sessions.py）。その時刻にスリープしていたら、起きたあとに1回だけ実行される。
+  Mac が 30 分以上触られていなければ閉じ、触られていればその日は候補をログに出すだけにする。
   setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
 -->
 <plist version="1.0">

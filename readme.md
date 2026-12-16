@@ -41,7 +41,7 @@ dotfiles/
 │   ├── claude.sh           → ~/.local/bin/claude（フォルダの mise.local.toml の CLAUDE_ACCOUNT を見て、個人は ~/.claude、TMLlab は ~/.claude-tmllab で claude を起動する）
 │   ├── settings.json       → ~/.claude/settings.json
 │   ├── CLAUDE.md           → ~/.claude/CLAUDE.md
-│   ├── close-stale-sessions.py → ~/.local/bin/close-stale-claude（Herdr のペインで開いたまま 7 日より長く使っていない claude を、入力欄に /exit を打って閉じる。既定は候補を出すだけで、--apply で閉じる。launchd が毎日実行）
+│   ├── close-stale-sessions.py → ~/.local/bin/close-stale-claude（Herdr のペインで開いたまま 7 日より長く使っていない claude を、Mac が 30 分以上触られていないときに、入力欄に /exit を打って閉じる。状態の分からない claude は閉じずにログに出す。既定は候補を出すだけで、--apply で閉じる。launchd が毎日実行）
 │   ├── close_stale_sessions_test.py  close-stale-sessions.py を偽の hc（testdata/fakehc）に向けて動かすテスト
 │   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す）
 │   ├── hooks/
