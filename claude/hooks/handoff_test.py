@@ -1,0 +1,106 @@
+"""handoff.py のテスト。`python3 -I claude/hooks/handoff_test.py` で走らせる。"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "handoff.py"
+
+
+def assistant(tokens, sidechain=False):
+    return {"type": "assistant", "isSidechain": sidechain,
+            "message": {"usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000,
+                                  "cache_read_input_tokens": tokens - 1002, "output_tokens": 50}}}
+
+
+class HandoffTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="handoff-test-"))
+        self.state = self.tmp / "state"
+        self.cwd = "/Users/x/proj"
+        self.env = {**os.environ, "CLAUDE_HANDOFF_DIR": str(self.state)}
+        self.env.pop("CLAUDE_HANDOFF_PCT", None)
+
+    def transcript(self, *entries):
+        p = self.tmp / "t.jsonl"
+        p.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        return str(p)
+
+    def size(self, sid, n):
+        (self.state / "size").mkdir(parents=True, exist_ok=True)
+        (self.state / "size" / sid).write_text(str(n))
+
+    def run_hook(self, mode, payload):
+        r = subprocess.run([sys.executable, "-I", str(SCRIPT), mode], input=json.dumps(payload),
+                           capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def stop(self, sid, path):
+        return self.run_hook("stop", {"session_id": sid, "transcript_path": path, "cwd": self.cwd})
+
+    def test_below_threshold_does_nothing(self):
+        self.size("s1", 200_000)
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(150_000))))
+
+    def test_over_threshold_blocks_once(self):
+        self.size("s1", 200_000)
+        path = self.transcript(assistant(100_000), assistant(167_000))
+        out = self.stop("s1", path)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("84%", out["reason"])
+        self.assertIn("/clear は自分で打たない", out["reason"])
+        self.assertIsNone(self.stop("s1", path))  # 2 回目は差し戻さない
+
+    def test_uses_window_size(self):
+        # 100 万の窓なら、16.5 万トークンでは差し戻さない
+        self.size("s1", 1_000_000)
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(165_000))))
+
+    def test_ignores_sidechain_usage(self):
+        self.size("s1", 200_000)
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(100_000), assistant(190_000, sidechain=True))))
+
+    def test_no_size_does_nothing(self):
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(190_000))))
+
+    def test_threshold_env(self):
+        self.env["CLAUDE_HANDOFF_PCT"] = "50"
+        self.size("s1", 200_000)
+        self.assertEqual(self.stop("s1", self.transcript(assistant(110_000)))["decision"], "block")
+
+    def test_start_loads_doc_after_clear(self):
+        self.size("s1", 200_000)
+        reason = self.stop("s1", self.transcript(assistant(170_000)))["reason"]
+        doc = Path(reason.split("引き継ぎ資料を ")[1].split(" に Write")[0])
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text("# 目的\nテストの続き\n")
+
+        out = self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd})
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("テストの続き", ctx)
+        self.assertFalse(doc.exists())
+        self.assertTrue((doc.parent / "done" / doc.name).exists())
+        # 1 度読み込ませたら、次の /clear では読み込ませない
+        self.assertIsNone(self.run_hook("start", {"session_id": "s3", "source": "clear", "cwd": self.cwd}))
+
+    def test_start_ignores_other_folder_and_old_docs(self):
+        folder = self.state / "-Users-x-proj"
+        folder.mkdir(parents=True)
+        old = folder / "old.md"
+        old.write_text("古い")
+        t = time.time() - 2 * 24 * 3600
+        os.utime(old, (t, t))
+        self.assertIsNone(self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd}))
+        (folder / "new.md").write_text("新しい")
+        self.assertIsNone(self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": "/Users/x/other"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

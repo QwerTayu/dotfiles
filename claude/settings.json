@@ -40,7 +40,8 @@
       "Edit(~/Documents/TMLlaboratory/**)",
       "Edit(~/Documents/nutmeg/**)",
       "Edit(~/Documents/nut/**)",
-      "Edit(~/Documents/task-management-data/**)"
+      "Edit(~/Documents/task-management-data/**)",
+      "Edit(~/.local/state/claude-handoff/**)"
     ],
     "deny": [
       "Bash(*gws auth export*)",
@@ -127,6 +128,21 @@
           {
             "type": "command",
             "command": "python3 -I $HOME/dotfiles/claude/hooks/verify.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/handoff.py stop"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/handoff.py start"
           }
         ]
       }

@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""コンテキストが埋まってきたら、引き継ぎ資料を書かせて /clear を促し、/clear のあとに読み込ませる。
+
+- `handoff.py stop`（Stop フック）：最後の応答の入力トークンが窓の CLAUDE_HANDOFF_PCT%（既定 80）を超えたら、
+  そのセッションで 1 回だけ差し戻し、引き継ぎ資料を書いてユーザーに /clear を勧めるよう Claude に頼む。
+  /clear を打つのはユーザー。Claude には打たせない（2026-12-16 にユーザーが決めた）。
+- `handoff.py start`（SessionStart フック、matcher は clear）：同じフォルダで書かれた、まだ読んでいない引き継ぎ資料を
+  会話に読み込ませ、done/ に移す。
+
+窓の大きさ（20 万か 100 万か）はフックに渡ってこないので、statusline.sh が size/<セッション ID> に書き残したものを使う。
+書き残しがない（statusline の出ない claude -p など）ときは何もしない。
+
+置き場所は ~/.local/state/claude-handoff（CLAUDE_HANDOFF_DIR で変えられる）。
+- size/<セッション ID>   窓の大きさ（statusline.sh が書く）
+- asked/<セッション ID>  差し戻した印（1 セッション 1 回）
+- <フォルダ>/<日時>-<セッション ID の頭 8 文字>.md  引き継ぎ資料。読み込ませたら <フォルダ>/done/ に移す
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+FRESH_SECONDS = 24 * 3600  # これより古い引き継ぎ資料は、/clear のあとでも読み込ませない
+KEEP_SECONDS = 7 * 24 * 3600  # size/・asked/ の印を残す日数
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_HANDOFF_DIR") or Path.home() / ".local/state/claude-handoff")
+
+
+def threshold() -> float:
+    try:
+        return float(os.environ.get("CLAUDE_HANDOFF_PCT", "80"))
+    except ValueError:
+        return 80.0
+
+
+def folder_key(cwd: str) -> str:
+    """フォルダを 1 つのディレクトリ名にする（~/.claude/projects と同じく、英数字以外を - に）。"""
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd or "unknown")
+
+
+def used_tokens(path: str) -> int | None:
+    """会話の記録の、最後のメインの応答が読んだトークン数（入力・キャッシュの書き込み・読み込み）。"""
+    last = None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"usage"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") == "assistant" and not e.get("isSidechain"):
+                u = (e.get("message") or {}).get("usage")
+                if isinstance(u, dict):
+                    last = u
+    if last is None:
+        return None
+    return sum(int(last.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def window_size(sid: str) -> int | None:
+    try:
+        return int((state_dir() / "size" / sid).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def prune() -> None:
+    now = time.time()
+    for sub in ("size", "asked"):
+        d = state_dir() / sub
+        if not d.is_dir():
+            continue
+        for p in d.iterdir():
+            try:
+                if now - p.stat().st_mtime > KEEP_SECONDS:
+                    p.unlink()
+            except OSError:
+                pass
+
+
+def stop_reason(d: dict) -> str | None:
+    """差し戻す理由。差し戻さないなら None。差し戻すときは印を付ける。"""
+    sid, path = d.get("session_id"), d.get("transcript_path")
+    if not sid or not path or not os.path.exists(path):
+        return None
+    asked = state_dir() / "asked" / sid
+    if asked.exists():
+        return None
+    size = window_size(sid)
+    tokens = used_tokens(path)
+    if not size or tokens is None:
+        return None
+    pct = tokens * 100 / size
+    if pct < threshold():
+        return None
+    out = state_dir() / folder_key(d.get("cwd") or os.getcwd()) / f"{datetime.now():%Y%m%d-%H%M}-{sid[:8]}.md"
+    asked.parent.mkdir(parents=True, exist_ok=True)
+    asked.write_text(str(out))
+    return (
+        f"コンテキストが {pct:.0f}%（{tokens:,} / {size:,} トークン）になった。このターンの続きとして、次の 3 つをする。\n"
+        f"1. 引き継ぎ資料を {out} に Write で書く。この会話を見ていない次の Claude が、これだけを読んで続けられるように書く。"
+        "見出しは「目的」「今の状態（終わったこと・ブランチ・worktree・コミット・PR）」「決めたことと理由」"
+        "「残っていること（次にする順）」「ユーザーの答えを待っていること」「大事なファイル・コマンド・URL」"
+        "「注意（失敗したこと・はまったこと・ユーザーの好み）」。当てはまらない見出しは省く。\n"
+        "2. 工数を記録していない作業があれば、記録する。\n"
+        "3. 返事の最後に、引き継ぎ資料のパスと「/clear を打つと、この資料を読み込んだ新しい会話で続けられます」を伝える。"
+        "/clear は自分で打たない（hc send などで送らない）。打つかどうかはユーザーが決める。"
+    )
+
+
+def start_context(d: dict) -> str | None:
+    """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。"""
+    if d.get("source", "clear") != "clear":
+        return None
+    folder = state_dir() / folder_key(d.get("cwd") or os.getcwd())
+    if not folder.is_dir():
+        return None
+    now = time.time()
+    docs = sorted((p for p in folder.glob("*.md") if now - p.stat().st_mtime < FRESH_SECONDS),
+                  key=lambda p: p.stat().st_mtime)
+    if not docs:
+        return None
+    doc = docs[-1]
+    text = doc.read_text(encoding="utf-8", errors="replace")
+    done = folder / "done"
+    done.mkdir(exist_ok=True)
+    moved = done / doc.name
+    doc.rename(moved)
+    return (f"/clear の前の会話が残した引き継ぎ資料（{moved}）。これを前提に、続きから作業する。"
+            "ユーザーの次の入力を待ってから動く。\n\n" + text)
+
+
+def main() -> None:
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    try:
+        d = json.load(sys.stdin)
+        if mode == "stop":
+            prune()
+            reason = stop_reason(d)
+            if reason:
+                print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+        elif mode == "start":
+            ctx = start_context(d)
+            if ctx:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}},
+                                 ensure_ascii=False))
+        else:
+            print("handoff.py: stop か start を付けて呼ぶ", file=sys.stderr)
+    except Exception as e:  # フックの失敗で作業を止めない
+        print(f"handoff.py: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

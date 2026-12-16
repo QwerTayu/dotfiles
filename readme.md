@@ -43,11 +43,12 @@ dotfiles/
 │   ├── CLAUDE.md           → ~/.claude/CLAUDE.md
 │   ├── close-stale-sessions.py → ~/.local/bin/close-stale-claude（Herdr のペインで開いたまま 7 日より長く使っていない claude を、Mac が 30 分以上触られていないときに、入力欄に /exit を打って閉じる。状態の分からない claude は閉じずにログに出す。既定は候補を出すだけで、--apply で閉じる。launchd が毎日実行）
 │   ├── close_stale_sessions_test.py  close-stale-sessions.py を偽の hc（testdata/fakehc）に向けて動かすテスト
-│   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す）
+│   ├── statusline.sh       → ~/.claude/statusline.sh（入力欄の下にモデル・effort・組織・利用上限の使用率を出す。コンテキストの窓の大きさを handoff.py のために書き残す）
 │   ├── hooks/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
 │   │   ├── asklog.py       確認の画面（ask）と止めた操作（deny）を ~/.local/state/claude-asks/asks.jsonl に記録する（guard.py と PermissionRequest・PermissionDenied フックから。asklog_test.py がテスト）
 │   │   ├── verify.py       Stop フック。書き換えたあと確かめずに完了と言ったら 1 回差し戻す（verify_test.py がテスト）
+│   │   ├── handoff.py      Stop・SessionStart フック。コンテキストが 80%（CLAUDE_HANDOFF_PCT）を超えたら 1 回差し戻し、引き継ぎ資料を ~/.local/state/claude-handoff/ に書かせて /clear を勧めさせる。/clear はユーザーが打つ。/clear のあと、その資料を読み込ませる（handoff_test.py がテスト）
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧（非公開のリポジトリのものは ~/dotfiles-private/claude/skills.txt）
 ├── antigravity/
