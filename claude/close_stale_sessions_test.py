@@ -179,5 +179,17 @@ class OneFailure(Base):
         self.assertEqual(st["terminals"]["t2"]["submitted"], ["/exit"])
 
 
+class StateChanged(Base):
+    def test_no_enter_when_state_changes_while_typing(self):
+        for a, after in (("t1", "working"), ("t2", "blocked")):
+            self.term(a, status="idle", days=10, status_after_keys=after)
+        rc, exc, out, err, st = self.run_script("--apply")
+        self.assertIsNone(exc)
+        for a in ("t1", "t2"):
+            self.assertNotIn(["enter"], self.keys_to(st, a), a)
+            self.assertNotIn("submitted", st["terminals"][a], a)
+            self.assertEqual(st["terminals"][a]["input"], "", a)  # 打った /exit は消してある
+
+
 if __name__ == "__main__":
     unittest.main()

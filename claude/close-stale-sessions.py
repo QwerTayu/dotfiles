@@ -105,6 +105,13 @@ def type_exit(addr: str, pid: int) -> str:
     if line != "/exit":
         keys(addr, *["backspace"] * 5)
         return f"入力欄が /exit だけにならなかった（{line!r}）ので、打った分を消した"
+    # 状態を見てから打ち終えるまでに、会話が動き出した・許可を待ち始めたかもしれない。Enter の直前に見直す
+    d = hc_json("get", addr)
+    now = (d.get("status") or {}).get("state")
+    if (d.get("foreground") or {}).get("pid") != pid or now not in ("idle", "done"):
+        if input_line(addr) == "/exit":
+            keys(addr, *["backspace"] * 5)
+        return f"打っているあいだに状態が {now} に変わったので、Enter を押さなかった"
     keys(addr, "enter")
     for _ in range(20):
         time.sleep(0.5)
