@@ -83,7 +83,12 @@ def window_size(sid: str) -> int | None:
         return None
 
 
-def prune() -> None:
+def prune(sid: str | None) -> None:
+    """7 日より使っていない会話の印を消す。今の会話の印は消さず、時刻を新しくする。
+
+    statusline は中身が同じなら size/ を書き直さず、asked/ は差し戻したときに 1 回書くだけなので、
+    時刻を新しくしないと、7 日より長く続く会話の印が消え、2 回目の差し戻しが出てしまう。
+    """
     now = time.time()
     for sub in ("size", "asked"):
         d = state_dir() / sub
@@ -91,7 +96,9 @@ def prune() -> None:
             continue
         for p in d.iterdir():
             try:
-                if now - p.stat().st_mtime > KEEP_SECONDS:
+                if p.name == sid:
+                    os.utime(p)
+                elif now - p.stat().st_mtime > KEEP_SECONDS:
                     p.unlink()
             except OSError:
                 pass
@@ -154,7 +161,7 @@ def main() -> None:
     try:
         d = json.load(sys.stdin)
         if mode == "stop":
-            prune()
+            prune(d.get("session_id"))
             reason = stop_reason(d)
             if reason:
                 print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))

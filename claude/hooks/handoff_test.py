@@ -82,6 +82,35 @@ class HandoffTest(unittest.TestCase):
                      "message": {"model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}}
         self.assertEqual(self.stop("s1", self.transcript(assistant(170_000), synthetic))["decision"], "block")
 
+    def age(self, sub, sid, days):
+        t = time.time() - days * 24 * 3600
+        os.utime(self.state / sub / sid, (t, t))
+
+    def test_prune_keeps_own_size(self):
+        # 8 日前から開いている会話。statusline は中身が同じなら書き直さないので、印の時刻は古いまま
+        self.size("s1", 200_000)
+        self.age("size", "s1", 8)
+        self.assertEqual(self.stop("s1", self.transcript(assistant(170_000)))["decision"], "block")
+        self.assertTrue((self.state / "size" / "s1").exists())
+
+    def test_asked_survives_long_session(self):
+        # 差し戻してから 8 日たっても、同じ会話では 2 回目を出さない
+        self.size("s1", 200_000)
+        path = self.transcript(assistant(170_000))
+        self.assertEqual(self.stop("s1", path)["decision"], "block")
+        self.age("size", "s1", 8)
+        self.age("asked", "s1", 8)
+        self.assertIsNone(self.stop("s1", path))
+        self.size("s1", 200_000)  # 消えていれば statusline が書き直す
+        self.assertIsNone(self.stop("s1", path))
+
+    def test_prune_removes_other_old_marks(self):
+        self.size("old", 200_000)
+        self.age("size", "old", 8)
+        self.size("s1", 200_000)
+        self.stop("s1", self.transcript(assistant(10_000)))
+        self.assertFalse((self.state / "size" / "old").exists())
+
     def test_no_size_does_nothing(self):
         self.assertIsNone(self.stop("s1", self.transcript(assistant(190_000))))
 
