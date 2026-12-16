@@ -257,7 +257,7 @@ def handle(addr: str, apply: bool, limit: float, stamp: str) -> bool:
     if last is None or last >= limit:  # ちょうど --days 日は、まだ閉じない
         return False
     days = (time.time() - last) / 86400
-    label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid[:8]}、{state}）"
+    label = f"{addr} {d.get('cwd')}（{days:.1f} 日前、セッション {sid}、{state}）"  # ID は claude --resume に貼れるよう全部出す
     if state is None:
         # hc が状態を持っていない（開き直したあと、claude が状態を知らせていない）。作業中か許可待ちかを見分けられない
         print(f"{stamp} {label}: 状態が分からないので送らない（手で閉じる）")

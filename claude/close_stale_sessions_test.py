@@ -458,6 +458,14 @@ class Boundary(Base):
         self.assertEqual(self.keys_to(st, "t1"), [])  # 「7 日より長く」なので、ちょうど 7 日は閉じない
 
 
+class LogFormat(Base):
+    def test_full_session_id_for_resume(self):
+        # ログから claude --resume <ID> に貼れるよう、ID を全部出す
+        self.term("t1", status="idle", days=10, sid="0123abcd-4567-89ef-0123-456789abcdef")
+        rc, exc, out, err, st = self.run_script()
+        self.assertIn("0123abcd-4567-89ef-0123-456789abcdef", out)
+
+
 class Log(Base):
     def test_draft_is_not_written_to_the_log(self):
         self.term("t1", status="idle", days=10, input="未送信のメモ")
