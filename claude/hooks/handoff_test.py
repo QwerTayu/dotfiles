@@ -27,6 +27,7 @@ class HandoffTest(unittest.TestCase):
         self.env = {**os.environ, "CLAUDE_HANDOFF_DIR": str(self.state)}
         self.env.pop("CLAUDE_HANDOFF_PCT", None)
         self.env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p1"  # フックを動かしている claude のプロセス
 
     def transcript(self, *entries):
         p = self.tmp / "t.jsonl"
@@ -147,13 +148,22 @@ class HandoffTest(unittest.TestCase):
         self.size("s1", 200_000)
         self.assertEqual(self.stop("s1", self.transcript(assistant(110_000)))["decision"], "block")
 
-    def test_start_loads_doc_after_clear(self):
-        self.size("s1", 200_000)
-        reason = self.stop("s1", self.transcript(assistant(170_000)))["reason"]
-        doc = Path(reason.split("引き継ぎ資料を ")[1].split(" に Write")[0])
+    def handoff(self, sid, text="# 目的\nテストの続き\n", cwd=None):
+        """差し戻させ、Claude の代わりに引き継ぎ資料を書く。資料のパスを返す。"""
+        self.size(sid, 200_000)
+        out = self.run_hook("stop", {"session_id": sid, "transcript_path": self.transcript(assistant(170_000)),
+                                     "cwd": cwd or self.cwd})
+        doc = Path(out["reason"].split("引き継ぎ資料を ")[1].split(" に Write")[0])
         doc.parent.mkdir(parents=True, exist_ok=True)
-        doc.write_text("# 目的\nテストの続き\n")
+        doc.write_text(text)
+        return doc
 
+    def start(self, cwd=None):
+        out = self.run_hook("start", {"session_id": "new", "source": "clear", "cwd": cwd or self.cwd})
+        return out and out["hookSpecificOutput"]["additionalContext"]
+
+    def test_start_loads_doc_after_clear(self):
+        doc = self.handoff("s1")
         out = self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd})
         ctx = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn("テストの続き", ctx)
@@ -163,26 +173,53 @@ class HandoffTest(unittest.TestCase):
         self.assertIsNone(self.run_hook("start", {"session_id": "s3", "source": "clear", "cwd": self.cwd}))
 
     def test_start_needs_clear_source(self):
-        folder = self.state / "-Users-x-proj"
-        folder.mkdir(parents=True)
-        doc = folder / "a.md"
-        doc.write_text("資料")
+        doc = self.handoff("s1")
         for payload in ({"session_id": "s2", "cwd": self.cwd},
                         {"session_id": "s2", "source": "startup", "cwd": self.cwd},
                         {"session_id": "s2", "source": "compact", "cwd": self.cwd}):
             self.assertIsNone(self.run_hook("start", payload))
         self.assertTrue(doc.exists())
 
-    def test_start_ignores_other_folder_and_old_docs(self):
-        folder = self.state / "-Users-x-proj"
-        folder.mkdir(parents=True)
-        old = folder / "old.md"
-        old.write_text("古い")
+    def test_start_after_cd(self):
+        # Stop のときは cd した先、/clear のあとは起動したフォルダ。同じプロセスなら読み込ませる
+        self.handoff("s1", cwd="/Users/x/proj/sub")
+        self.assertIn("テストの続き", self.start(cwd="/Users/x/proj"))
+
+    def test_start_ignores_other_process(self):
+        # 同じフォルダで並べて動かしている別のペインの /clear には、読み込ませない
+        self.handoff("s1")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p2"
+        self.assertIsNone(self.start())
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p1"
+        self.assertIn("テストの続き", self.start())
+
+    def test_start_separates_similar_folders(self):
+        # api/client と api-client は、フォルダの名前を - にそろえると同じになるが、取り違えない
+        self.handoff("s1", text="client の資料", cwd="/Users/x/api/client")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p2"
+        self.handoff("s2", text="api-client の資料", cwd="/Users/x/api-client")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p1"
+        ctx = self.start(cwd="/Users/x/api/client")
+        self.assertIn("client の資料", ctx)
+        self.assertNotIn("api-client の資料", ctx)
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p2"
+        self.assertIn("api-client の資料", self.start(cwd="/Users/x/api-client"))
+
+    def test_start_ignores_old_or_missing_doc(self):
+        doc = self.handoff("s1")
         t = time.time() - 2 * 24 * 3600
-        os.utime(old, (t, t))
-        self.assertIsNone(self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd}))
-        (folder / "new.md").write_text("新しい")
-        self.assertIsNone(self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": "/Users/x/other"}))
+        os.utime(doc, (t, t))
+        self.assertIsNone(self.start())
+        # 差し戻したが資料が書かれなかったときも、何もしない
+        self.size("s2", 200_000)
+        self.stop("s2", self.transcript(assistant(170_000)))
+        self.assertIsNone(self.start())
+
+    def test_start_without_owner_does_nothing(self):
+        # claude のプロセスが見つからない（テストの親は python）ときは、差し戻しても読み込ませない
+        del self.env["CLAUDE_HANDOFF_OWNER"]
+        self.handoff("s1")
+        self.assertIsNone(self.start())
 
 
 if __name__ == "__main__":

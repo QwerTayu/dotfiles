@@ -4,8 +4,13 @@
 - `handoff.py stop`（Stop フック）：最後の応答の入力トークンが窓の CLAUDE_HANDOFF_PCT%（既定 80）を超えたら、
   そのセッションで 1 回だけ差し戻し、引き継ぎ資料を書いてユーザーに /clear を勧めるよう Claude に頼む。
   /clear を打つのはユーザー。Claude には打たせない（2026-12-16 にユーザーが決めた）。
-- `handoff.py start`（SessionStart フック、matcher は clear）：同じフォルダで書かれた、まだ読んでいない引き継ぎ資料を
-  会話に読み込ませ、done/ に移す。
+- `handoff.py start`（SessionStart フック、matcher は clear）：同じ claude のプロセスで書かれた、まだ読んでいない
+  引き継ぎ資料を会話に読み込ませ、done/ に移す。
+
+資料は、フォルダではなく、フックを動かしている claude のプロセス（pid と起動時刻）に結び付ける。/clear のあとも
+プロセスは同じで、cwd は起動したフォルダに戻る（2026-12-17 に本物の claude で見た）。フォルダで探すと、
+cd したあとの /clear で見つからず、同じフォルダの別のペインの資料を読み込ませてしまうため。
+SessionStart には前のセッションの ID が渡ってこないので、セッション ID では結び付けられない。
 
 窓の大きさ（20 万か 100 万か）はフックに渡ってこないので、statusline.sh が size/<セッション ID> に書き残したものを使う。
 書き残しがない（statusline の出ない claude -p など）ときは何もしない。
@@ -19,7 +24,8 @@ Stop フックが動く時点では、そのターンの最後の応答がまだ
 置き場所は ~/.local/state/claude-handoff（CLAUDE_HANDOFF_DIR で変えられる）。
 - size/<セッション ID>   窓の大きさ（statusline.sh が書く）
 - asked/<セッション ID>  差し戻した印（1 セッション 1 回）
-- <フォルダ>/<日時>-<セッション ID の頭 8 文字>.md  引き継ぎ資料。読み込ませたら <フォルダ>/done/ に移す
+- docs/<日時>-<セッション ID の頭 8 文字>.md  引き継ぎ資料。読み込ませたら docs/done/ に移す
+- pending/<プロセス>    差し戻したときに書く。中身は、そのプロセスの次の /clear で読み込ませる資料のパス
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -57,9 +64,32 @@ def compact_window() -> int | None:
     return n if n >= 100_000 else None  # Claude Code は 10 万より小さい値を使わない
 
 
-def folder_key(cwd: str) -> str:
-    """フォルダを 1 つのディレクトリ名にする（~/.claude/projects と同じく、英数字以外を - に）。"""
-    return re.sub(r"[^A-Za-z0-9]", "-", cwd or "unknown")
+def owner_key() -> str | None:
+    """このフックを動かしている claude のプロセスを表す名前（pid と起動時刻）。見つからなければ None。
+
+    フックは claude の子として動く（2026-12-17 に見た）。sh -c を挟む場合に備えて、親とその親までを見て、
+    実行ファイルの名前が claude のものを探す。それより上はたどらない（テストを claude の中で走らせたとき、
+    外側の claude を拾わないため）。
+    起動時刻を入れるのは、pid が別のプロセスに使い回されても取り違えないため。
+    CLAUDE_HANDOFF_OWNER があれば、それを使う（テスト用）。
+    """
+    if os.environ.get("CLAUDE_HANDOFF_OWNER"):
+        return os.environ["CLAUDE_HANDOFF_OWNER"]
+    pid = os.getppid()
+    for _ in range(2):
+        if pid <= 1:
+            return None
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)],
+                                 capture_output=True, text=True, timeout=5).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if len(out) < 7:  # ppid・起動時刻（5 語）・コマンド
+            return None
+        if os.path.basename(" ".join(out[6:])) == "claude":
+            return re.sub(r"[^A-Za-z0-9]+", "-", f"{pid} {' '.join(out[1:6])}")
+        pid = int(out[0])
+    return None
 
 
 def used_tokens(path: str) -> int | None:
@@ -103,7 +133,7 @@ def prune(sid: str | None) -> None:
     時刻を新しくしないと、7 日より長く続く会話の印が消え、2 回目の差し戻しが出てしまう。
     """
     now = time.time()
-    for sub in ("size", "asked"):
+    for sub in ("size", "asked", "pending"):
         d = state_dir() / sub
         if not d.is_dir():
             continue
@@ -134,9 +164,14 @@ def stop_reason(d: dict) -> str | None:
     pct = tokens * 100 / size
     if pct <= threshold():  # 「超えたら」。ちょうどでは差し戻さない
         return None
-    out = state_dir() / folder_key(d.get("cwd") or os.getcwd()) / f"{datetime.now():%Y%m%d-%H%M}-{sid[:8]}.md"
+    out = state_dir() / "docs" / f"{datetime.now():%Y%m%d-%H%M}-{sid[:8]}.md"
     asked.parent.mkdir(parents=True, exist_ok=True)
     asked.write_text(str(out))
+    owner = owner_key()
+    if owner:
+        pending = state_dir() / "pending" / owner
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(str(out))
     return (
         f"コンテキストが {pct:.0f}%（{tokens:,} / {size:,} トークン）になった。このターンの続きとして、次の 3 つをする。\n"
         f"1. 引き継ぎ資料を {out} に Write で書く。この会話を見ていない次の Claude が、これだけを読んで続けられるように書く。"
@@ -153,17 +188,22 @@ def start_context(d: dict) -> str | None:
     """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。"""
     if d.get("source") != "clear":
         return None
-    folder = state_dir() / folder_key(d.get("cwd") or os.getcwd())
-    if not folder.is_dir():
+    owner = owner_key()
+    if not owner:
         return None
-    now = time.time()
-    docs = sorted((p for p in folder.glob("*.md") if now - p.stat().st_mtime < FRESH_SECONDS),
-                  key=lambda p: p.stat().st_mtime)
-    if not docs:
+    pending = state_dir() / "pending" / owner
+    try:
+        doc = Path(pending.read_text().strip())
+    except OSError:
         return None
-    doc = docs[-1]
+    pending.unlink()  # 資料が書かれていなくても、次の /clear に持ち越さない
+    try:
+        if time.time() - doc.stat().st_mtime >= FRESH_SECONDS:
+            return None
+    except OSError:  # 資料が書かれなかった
+        return None
     text = doc.read_text(encoding="utf-8", errors="replace")
-    done = folder / "done"
+    done = doc.parent / "done"
     done.mkdir(exist_ok=True)
     moved = done / doc.name
     doc.rename(moved)
