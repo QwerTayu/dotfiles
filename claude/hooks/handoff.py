@@ -9,6 +9,9 @@
 
 窓の大きさ（20 万か 100 万か）はフックに渡ってこないので、statusline.sh が size/<セッション ID> に書き残したものを使う。
 書き残しがない（statusline の出ない claude -p など）ときは何もしない。
+自動の compact が起きる点（CLAUDE_CODE_AUTO_COMPACT_WINDOW。settings.json の env で 40 万にしてある）が窓より小さければ、
+そちらを窓として数える。compact より先に引き継ぎ資料を書かせるため（2026-12-17 にユーザーが決めた）。
+statusline の context_window_size は、この値を入れても 100 万のまま（2026-12-17 に本物の claude で見た）。
 
 Stop フックが動く時点では、そのターンの最後の応答がまだ会話の記録に書かれていない。測るのは 1 回前の API の呼び出しの分で、
 セッションの最初のターンでは何もしない（2026-12-16 に本物の claude で見た）。1 回分の遅れなので、判定には困らない。
@@ -42,6 +45,16 @@ def threshold() -> float:
         return float(os.environ.get("CLAUDE_HANDOFF_PCT", "80"))
     except ValueError:
         return 80.0
+
+
+def compact_window() -> int | None:
+    """CLAUDE_CODE_AUTO_COMPACT_WINDOW のトークン数（"400000" か "400k"）。未設定・"auto"・読めない値なら None。"""
+    v = (os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") or "").strip().lower()
+    try:
+        n = int(float(v[:-1]) * 1000) if v.endswith("k") else int(v)
+    except ValueError:
+        return None
+    return n if n >= 100_000 else None  # Claude Code は 10 万より小さい値を使わない
 
 
 def folder_key(cwd: str) -> str:
@@ -113,6 +126,8 @@ def stop_reason(d: dict) -> str | None:
     if asked.exists():
         return None
     size = window_size(sid)
+    if size and compact_window():
+        size = min(size, compact_window())
     tokens = used_tokens(path)
     if not size or tokens is None:
         return None

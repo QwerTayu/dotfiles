@@ -26,6 +26,7 @@ class HandoffTest(unittest.TestCase):
         self.cwd = "/Users/x/proj"
         self.env = {**os.environ, "CLAUDE_HANDOFF_DIR": str(self.state)}
         self.env.pop("CLAUDE_HANDOFF_PCT", None)
+        self.env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
 
     def transcript(self, *entries):
         p = self.tmp / "t.jsonl"
@@ -69,6 +70,26 @@ class HandoffTest(unittest.TestCase):
         # 100 万の窓なら、16.5 万トークンでは差し戻さない
         self.size("s1", 1_000_000)
         self.assertIsNone(self.stop("s1", self.transcript(assistant(165_000))))
+
+    def test_uses_compact_window(self):
+        # compact の点が 40 万なら、100 万の窓でも 32 万を超えたところで差し戻す
+        self.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = "400000"
+        self.size("s1", 1_000_000)
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(320_000))))
+        self.size("s2", 1_000_000)
+        out = self.stop("s2", self.transcript(assistant(340_000)))
+        self.assertIn("85%（340,000 / 400,000 トークン）", out["reason"])
+
+    def test_compact_window_forms(self):
+        # "400k" も読む。"auto"・10 万未満・窓より大きい値は窓のまま
+        for v, size, tokens, blocks in (("400k", 1_000_000, 330_000, True), ("auto", 1_000_000, 330_000, False),
+                                        ("50000", 1_000_000, 330_000, False), ("400000", 200_000, 170_000, True)):
+            with self.subTest(v=v):
+                self.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = v
+                sid = f"s-{v}"
+                self.size(sid, size)
+                out = self.stop(sid, self.transcript(assistant(tokens)))
+                self.assertEqual(bool(out), blocks)
 
     def test_ignores_sidechain_usage(self):
         self.size("s1", 200_000)
