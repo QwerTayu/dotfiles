@@ -71,6 +71,7 @@
 
 # stack-diagram
 
+- stack-diagram の画像（PNG）は、明るい配色（light）だけを作る。暗い配色（`-dark.png`）は、ユーザーが頼んだときだけ作る。`render_png.py` は既定で両方を書き出すので、`--single` を付けて明るい配色だけを撮る（2026-12-18）。
 - stack-diagram で図を作ったあと、ギャラリーへの共有（Step 7）は提案しない。図は手元で使うだけにする（`share.py submit` は settings.json の `permissions.deny` でも止めている）。
 
 # 他人の skill・plugin
