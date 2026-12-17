@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 
 FRESH_SECONDS = 24 * 3600  # これより古い引き継ぎ資料は、/clear のあとでも読み込ませない
-KEEP_SECONDS = 7 * 24 * 3600  # size/・asked/ の印を残す日数
+KEEP_SECONDS = 7 * 24 * 3600  # size/・pending/ を残す日数（asked/ は消さない）
 
 
 def state_dir() -> Path:
