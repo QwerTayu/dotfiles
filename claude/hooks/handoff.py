@@ -178,6 +178,9 @@ def stop_reason(d: dict) -> str | None:
         pending = state_dir() / "pending" / owner
         pending.parent.mkdir(parents=True, exist_ok=True)
         pending.write_text(str(out))
+        tell = "「/clear を打つと、この資料を読み込んだ新しい会話で続けられます」"
+    else:  # claude のプロセスが見つからず、/clear のあとに資料を渡せない。自動で読み込むとは言わせない
+        tell = "「/clear を打ったあと、このパスを伝えて読ませてください（自動では読み込まれません）」"
     return (
         f"コンテキストが {pct:.0f}%（{tokens:,} / {size:,} トークン）になった。このターンの続きとして、次の 3 つをする。\n"
         f"1. 引き継ぎ資料を {out} に Write で書く。この会話を見ていない次の Claude が、これだけを読んで続けられるように書く。"
@@ -185,7 +188,7 @@ def stop_reason(d: dict) -> str | None:
         "「残っていること（次にする順）」「ユーザーの答えを待っていること」「大事なファイル・コマンド・URL」"
         "「注意（失敗したこと・はまったこと・ユーザーの好み）」。当てはまらない見出しは省く。\n"
         "2. 工数を記録していない作業があれば、記録する。\n"
-        "3. 返事の最後に、引き継ぎ資料のパスと「/clear を打つと、この資料を読み込んだ新しい会話で続けられます」を伝える。"
+        f"3. 返事の最後に、引き継ぎ資料のパスと{tell}を伝える。"
         "/clear は自分で打たない（hc send などで送らない）。打つかどうかはユーザーが決める。"
     )
 

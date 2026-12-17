@@ -287,6 +287,18 @@ class HandoffTest(unittest.TestCase):
         self.handoff("s1")
         self.assertIsNone(self.start())
 
+    def test_reason_without_owner_does_not_promise_auto_load(self):
+        # 資料を渡せないときは「/clear で読み込む」と言わせず、パスを伝えてもらう案内にする
+        self.size("s1", 200_000)
+        with_owner = self.stop("s1", self.transcript(assistant(170_000)))["reason"]
+        self.assertIn("この資料を読み込んだ新しい会話で続けられます", with_owner)
+        del self.env["CLAUDE_HANDOFF_OWNER"]
+        self.size("s2", 200_000)
+        reason = self.stop("s2", self.transcript(assistant(170_000)))["reason"]
+        self.assertNotIn("この資料を読み込んだ新しい会話で続けられます", reason)
+        self.assertIn("このパスを伝えて読ませてください", reason)
+        self.assertIn("/clear は自分で打たない", reason)
+
 
 if __name__ == "__main__":
     unittest.main()
