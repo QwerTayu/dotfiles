@@ -111,6 +111,13 @@ class HandoffTest(unittest.TestCase):
                      "message": {"model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}}
         self.assertEqual(self.stop("s1", self.transcript(assistant(170_000), synthetic))["decision"], "block")
 
+    def test_ignores_zero_usage(self):
+        # <synthetic> でなくても、使用量が 0 の行で直前の値を消さない
+        self.size("s1", 200_000)
+        zero = {"type": "assistant", "message": {"model": "claude-opus-5-5",
+                                                 "usage": {"input_tokens": 0, "output_tokens": 0}}}
+        self.assertEqual(self.stop("s1", self.transcript(assistant(170_000), zero))["decision"], "block")
+
     def age(self, sub, sid, days):
         t = time.time() - days * 24 * 3600
         os.utime(self.state / sub / sid, (t, t))

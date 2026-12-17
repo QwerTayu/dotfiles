@@ -97,6 +97,7 @@ def used_tokens(path: str) -> int | None:
 
     compact（compact_boundary の行）のあとに応答がなければ None。compact の前の値は、もう今の使用量ではない。
     """
+    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
     last = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -109,14 +110,15 @@ def used_tokens(path: str) -> int | None:
             if e.get("subtype") == "compact_boundary":
                 last = None
             elif e.get("type") == "assistant" and not e.get("isSidechain") and not e.get("isApiErrorMessage"):
-                m = e.get("message") or {}
-                u = m.get("usage")
-                # <synthetic> は API エラーや中断のときに Claude Code が書く行。使用量が 0 で、今の使用量ではない
-                if isinstance(u, dict) and m.get("model") != "<synthetic>":
+                m = e.get("message")
+                u = m.get("usage") if isinstance(m, dict) else None
+                # <synthetic> は API エラーや中断のときに Claude Code が書く行。使用量が 0 で、今の使用量ではない。
+                # <synthetic> でなくても使用量が 0 の行がある（12 月の記録で 13.7 万行のうち 6 行）ので、それも数えない
+                if isinstance(u, dict) and m.get("model") != "<synthetic>" and any(u.get(k) for k in keys):
                     last = u
     if last is None:
         return None
-    return sum(int(last.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return sum(int(last.get(k) or 0) for k in keys)
 
 
 def window_size(sid: str) -> int | None:
