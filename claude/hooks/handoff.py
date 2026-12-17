@@ -5,7 +5,7 @@
   そのセッションで 1 回だけ差し戻し、引き継ぎ資料を書いてユーザーに /clear を勧めるよう Claude に頼む。
   /clear を打つのはユーザー。Claude には打たせない（2026-12-16 にユーザーが決めた）。
 - `handoff.py start`（SessionStart フック、matcher は clear）：同じ claude のプロセスで書かれた、まだ読んでいない
-  引き継ぎ資料を会話に読み込ませ、done/ に移す。
+  引き継ぎ資料を done/ に移し、そのパスを渡して Read で読ませる（本文は渡さない）。
 
 資料は、フォルダではなく、フックを動かしている claude のプロセス（pid と起動時刻）に結び付ける。/clear のあとも
 プロセスは同じで、cwd は起動したフォルダに戻る（2026-12-17 に本物の claude で見た）。フォルダで探すと、
@@ -202,13 +202,13 @@ def start_context(d: dict) -> str | None:
             return None
     except OSError:  # 資料が書かれなかった
         return None
-    text = doc.read_text(encoding="utf-8", errors="replace")
     done = doc.parent / "done"
     done.mkdir(exist_ok=True)
     moved = done / doc.name
     doc.rename(moved)
-    return (f"/clear の前の会話が残した引き継ぎ資料（{moved}）。これを前提に、続きから作業する。"
-            "ユーザーの次の入力を待ってから動く。\n\n" + text)
+    # 本文は入れず、パスだけを渡す。additionalContext は 1 万字を超えると先頭の 2,000 字に切られるため（R9）
+    return (f"/clear の前の会話が、引き継ぎ資料を {moved} に残した。最初にこれを Read で全部読み、"
+            "それを前提に続きから作業する。読んだあとは、ユーザーの次の入力を待ってから動く。")
 
 
 def main() -> None:

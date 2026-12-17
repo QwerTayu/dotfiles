@@ -159,18 +159,32 @@ class HandoffTest(unittest.TestCase):
         return doc
 
     def start(self, cwd=None):
+        """/clear のあとの SessionStart。渡されたパスの資料の中身を返す（Claude が Read する代わり）。"""
         out = self.run_hook("start", {"session_id": "new", "source": "clear", "cwd": cwd or self.cwd})
-        return out and out["hookSpecificOutput"]["additionalContext"]
+        if not out:
+            return None
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        return Path(ctx.split("引き継ぎ資料を ")[1].split(" に残した")[0]).read_text()
 
     def test_start_loads_doc_after_clear(self):
         doc = self.handoff("s1")
         out = self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd})
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("テストの続き", ctx)
+        moved = doc.parent / "done" / doc.name
+        self.assertIn(f"引き継ぎ資料を {moved} に残した", ctx)
+        self.assertIn("Read", ctx)
         self.assertFalse(doc.exists())
-        self.assertTrue((doc.parent / "done" / doc.name).exists())
+        self.assertTrue(moved.exists())
         # 1 度読み込ませたら、次の /clear では読み込ませない
         self.assertIsNone(self.run_hook("start", {"session_id": "s3", "source": "clear", "cwd": self.cwd}))
+
+    def test_start_passes_path_not_body(self):
+        # 1 万字を超える資料でも、渡す文は短いまま（additionalContext は 1 万字を超えると 2,000 字に切られる）
+        self.handoff("s1", text="# 目的\n" + "長い資料。" * 3000 + "\n末尾の大事なこと\n")
+        out = self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd})
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertLess(len(ctx), 2000)
+        self.assertNotIn("長い資料", ctx)
 
     def test_start_needs_clear_source(self):
         doc = self.handoff("s1")
