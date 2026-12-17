@@ -24,7 +24,7 @@ Stop フックが動く時点では、そのターンの最後の応答がまだ
 置き場所は ~/.local/state/claude-handoff（CLAUDE_HANDOFF_DIR で変えられる）。
 - size/<セッション ID>   窓の大きさ（statusline.sh が書く）
 - asked/<セッション ID>  差し戻した印（1 セッション 1 回）
-- docs/<日時>-<セッション ID の頭 8 文字>.md  引き継ぎ資料。読み込ませたら docs/done/ に移す
+- docs/<日時>-<セッション ID>.md  引き継ぎ資料。読み込ませたら docs/done/ に移す
 - pending/<プロセス>    差し戻したときに書く。中身は、そのプロセスの次の /clear で読み込ませる資料のパス
 """
 
@@ -170,7 +170,8 @@ def stop_reason(d: dict) -> str | None:
     pct = tokens * 100 / size
     if pct <= threshold():  # 「超えたら」。ちょうどでは差し戻さない
         return None
-    out = state_dir() / "docs" / f"{datetime.now():%Y%m%d-%H%M}-{sid[:8]}.md"
+    # セッション ID は全部入れる。頭 8 文字だと、同じ分に差し戻した別のペインの資料と同じ名前になりうる
+    out = state_dir() / "docs" / f"{datetime.now():%Y%m%d-%H%M}-{sid}.md"
     asked.parent.mkdir(parents=True, exist_ok=True)
     asked.write_text(str(out))
     owner = owner_key()

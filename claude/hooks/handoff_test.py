@@ -281,6 +281,17 @@ class HandoffTest(unittest.TestCase):
                 self.assertIn(str(doc.parent / "done" / doc.name),
                               json.loads(start_out)["hookSpecificOutput"]["additionalContext"])
 
+    def test_same_minute_same_id_prefix(self):
+        # 別のペインの 2 つの会話が、同じ分に差し戻された。セッション ID の頭 8 文字が同じでも、資料を取り違えない
+        a, b = "abcdef12-0000-4000-8000-000000000001", "abcdef12-0000-4000-8000-000000000002"
+        doc_a = self.handoff(a, text="A の資料")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p2"
+        doc_b = self.handoff(b, text="B の資料")
+        self.assertNotEqual(doc_a, doc_b)
+        self.assertEqual(self.start(), "B の資料")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p1"
+        self.assertEqual(self.start(), "A の資料")
+
     def test_start_ignores_bad_pending(self):
         # pending/ が空、または docs/ の外を指すときは、何もしない（今のフォルダに done/ を作らない）
         work = self.tmp / "work"
