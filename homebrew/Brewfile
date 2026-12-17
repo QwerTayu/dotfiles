@@ -1,3 +1,4 @@
+tap "saffsanity/sill"
 # Bourne-Again SHell, a UNIX command interpreter
 brew "bash"
 # Programmable completion for Bash 4.2+
@@ -86,6 +87,8 @@ cask "obsidian"
 cask "orbstack"
 # Control your tools with a few keystrokes
 cask "raycast"
+# Streams windows to an iPhone or iPad with touch, Pencil and keyboard control
+cask "saffsanity/sill/sill", trusted: true
 # Team communication and collaboration software
 cask "slack"
 # Music streaming service
