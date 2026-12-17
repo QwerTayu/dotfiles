@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -248,6 +249,37 @@ class HandoffTest(unittest.TestCase):
         self.size("s2", 200_000)
         self.stop("s2", self.transcript(assistant(170_000)))
         self.assertIsNone(self.start())
+
+    def test_owner_from_parent_process_in_any_locale(self):
+        # bash を claude という名前で写して親にし、本物の ps で claude のプロセスを探させる。日本語のロケールでも見つける
+        fake = self.tmp / "bin" / "claude"
+        fake.parent.mkdir()
+        # /bin/bash を写したものは、macOS の署名の確かめで止められる（Killed: 9）。Homebrew の bash を使う
+        shutil.copy(shutil.which("bash", path="/opt/homebrew/bin:/usr/local/bin") or "/opt/homebrew/bin/bash", fake)
+        self.size("s1", 200_000)
+        (self.tmp / "stop.json").write_text(json.dumps(
+            {"session_id": "s1", "transcript_path": self.transcript(assistant(170_000)), "cwd": self.cwd}))
+        (self.tmp / "start.json").write_text(json.dumps({"session_id": "s2", "source": "clear", "cwd": self.cwd}))
+        env = {k: v for k, v in self.env.items() if k != "CLAUDE_HANDOFF_OWNER"}
+        for locale in ("ja_JP.UTF-8", "en_US.UTF-8"):
+            with self.subTest(locale=locale):
+                shutil.rmtree(self.state / "asked", ignore_errors=True)  # どのロケールでも差し戻させる
+                # stop・資料を書く（Claude の代わり）・start を、同じ偽の claude の子として順に動かす。
+                # ; でつなぐので、bash は python に置き換わらず、親として残る
+                write = ("import json,pathlib; r=json.load(open('stop.out'))['reason']; "
+                         "p=pathlib.Path(r.split('引き継ぎ資料を ')[1].split(' に Write')[0]); "
+                         "p.parent.mkdir(parents=True, exist_ok=True); p.write_text('資料'); print(p)")
+                cmd = (f'{sys.executable} -I {SCRIPT} stop < stop.json > stop.out; '
+                       f'{sys.executable} -I -c "{write}" > doc.out; '
+                       f'{sys.executable} -I {SCRIPT} start < start.json > start.out')
+                r = subprocess.run([str(fake), "-c", cmd], cwd=self.tmp, env={**env, "LC_ALL": locale},
+                                   capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                doc = Path((self.tmp / "doc.out").read_text().strip())
+                start_out = (self.tmp / "start.out").read_text()
+                self.assertTrue(start_out.strip(), "start が資料を渡さなかった")
+                self.assertIn(str(doc.parent / "done" / doc.name),
+                              json.loads(start_out)["hookSpecificOutput"]["additionalContext"])
 
     def test_start_without_owner_does_nothing(self):
         # claude のプロセスが見つからない（テストの親は python）ときは、差し戻しても読み込ませない

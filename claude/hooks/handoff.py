@@ -80,8 +80,10 @@ def owner_key() -> str | None:
         if pid <= 1:
             return None
         try:
-            out = subprocess.run(["ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)],
-                                 capture_output=True, text=True, timeout=5).stdout.split()
+            # lstart はロケールで形が変わる（ja_JP では「木 12/17 11:41:33 2026」の 4 語）ので、C にそろえる
+            out = subprocess.run(["/bin/ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)],
+                                 capture_output=True, text=True, timeout=5,
+                                 env={**os.environ, "LC_ALL": "C"}).stdout.split()
         except (OSError, subprocess.SubprocessError):
             return None
         if len(out) < 7:  # ppid・起動時刻（5 語）・コマンド
