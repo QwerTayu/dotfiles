@@ -127,13 +127,15 @@ def window_size(sid: str) -> int | None:
 
 
 def prune(sid: str | None) -> None:
-    """7 日より使っていない会話の印を消す。今の会話の印は消さず、時刻を新しくする。
+    """7 日より使っていない会話の size/・pending/ を消す。今の会話の印は消さず、時刻を新しくする。
 
-    statusline は中身が同じなら size/ を書き直さず、asked/ は差し戻したときに 1 回書くだけなので、
-    時刻を新しくしないと、7 日より長く続く会話の印が消え、2 回目の差し戻しが出てしまう。
+    statusline は中身が同じなら size/ を書き直さないので、時刻を新しくしないと、7 日より長く続く会話の
+    size/ が消える。asked/ は消さない。消すと、8 日ぶりに再開した会話がもう 1 回差し戻される
+    （ほかの会話の Stop がその会話の印を消すため、時刻を新しくするだけでは防げない）。1 つ数十バイトで、
+    増えても困らない。
     """
     now = time.time()
-    for sub in ("size", "asked", "pending"):
+    for sub in ("size", "pending"):
         d = state_dir() / sub
         if not d.is_dir():
             continue

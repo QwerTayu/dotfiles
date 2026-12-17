@@ -133,6 +133,19 @@ class HandoffTest(unittest.TestCase):
         self.size("s1", 200_000)  # 消えていれば statusline が書き直す
         self.assertIsNone(self.stop("s1", path))
 
+    def test_asked_survives_other_sessions_prune(self):
+        # A を差し戻して 8 日たち、そのあいだに B の Stop が掃除しても、再開した A は差し戻さない
+        self.size("a", 200_000)
+        path = self.transcript(assistant(170_000))
+        self.assertEqual(self.stop("a", path)["decision"], "block")
+        self.age("asked", "a", 8)
+        self.age("size", "a", 8)
+        self.size("b", 200_000)
+        self.stop("b", self.transcript(assistant(10_000)))
+        self.assertTrue((self.state / "asked" / "a").exists())
+        self.size("a", 200_000)  # 再開すると statusline が書き直す
+        self.assertIsNone(self.stop("a", path))
+
     def test_prune_removes_other_old_marks(self):
         self.size("old", 200_000)
         self.age("size", "old", 8)
