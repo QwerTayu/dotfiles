@@ -202,14 +202,19 @@ def start_context(d: dict) -> str | None:
         return None
     pending = state_dir() / "pending" / owner
     try:
-        doc = Path(pending.read_text().strip())
+        raw = pending.read_text().strip()
     except OSError:
         return None
     pending.unlink()  # 資料が書かれていなくても、次の /clear に持ち越さない
+    doc = Path(raw)
+    # 空（書きかけで落ちたなど）だと Path("") が今のフォルダになり、そこに done/ を作ってしまう。
+    # stop が書いた docs/ の下の .md のファイルのときだけ使う
+    if not raw or doc.parent != state_dir() / "docs" or doc.suffix != ".md" or not doc.is_file():
+        return None
     try:
         if time.time() - doc.stat().st_mtime >= FRESH_SECONDS:
             return None
-    except OSError:  # 資料が書かれなかった
+    except OSError:
         return None
     done = doc.parent / "done"
     done.mkdir(exist_ok=True)

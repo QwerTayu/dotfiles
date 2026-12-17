@@ -281,6 +281,23 @@ class HandoffTest(unittest.TestCase):
                 self.assertIn(str(doc.parent / "done" / doc.name),
                               json.loads(start_out)["hookSpecificOutput"]["additionalContext"])
 
+    def test_start_ignores_bad_pending(self):
+        # pending/ が空、または docs/ の外を指すときは、何もしない（今のフォルダに done/ を作らない）
+        work = self.tmp / "work"
+        work.mkdir()
+        other = self.tmp / "other.md"
+        other.write_text("ほかのファイル")
+        for content in ("", "  \n", str(other), str(self.state / "docs")):
+            with self.subTest(content=content):
+                (self.state / "pending").mkdir(parents=True, exist_ok=True)
+                (self.state / "pending" / "p1").write_text(content)
+                r = subprocess.run([sys.executable, "-I", str(SCRIPT), "start"], cwd=work, env=self.env,
+                                   input=json.dumps({"session_id": "s2", "source": "clear", "cwd": str(work)}),
+                                   capture_output=True, text=True)
+                self.assertEqual((r.stdout, r.stderr), ("", ""))
+                self.assertFalse((work / "done").exists())
+                self.assertTrue(other.exists())
+
     def test_start_without_owner_does_nothing(self):
         # claude のプロセスが見つからない（テストの親は python）ときは、差し戻しても読み込ませない
         del self.env["CLAUDE_HANDOFF_OWNER"]
