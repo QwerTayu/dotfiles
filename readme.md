@@ -48,7 +48,7 @@ dotfiles/
 │   │   ├── guard.py        PreToolUse フック。CLAUDE.md・mistakes.md の決まりのうち、コマンドの形で見分けられるものを打つ前に止める（guard_test.py がテスト）
 │   │   ├── asklog.py       確認の画面（ask）と止めた操作（deny）を ~/.local/state/claude-asks/asks.jsonl に記録する（guard.py と PermissionRequest・PermissionDenied フックから。asklog_test.py がテスト）
 │   │   ├── verify.py       Stop フック。書き換えたあと確かめずに完了と言ったら 1 回差し戻す（verify_test.py がテスト）
-│   │   ├── handoff.py      Stop・SessionStart フック。コンテキストが 80%（CLAUDE_HANDOFF_PCT）を超えたら（窓は、settings.json の env で 40 万に固定した自動 compact の点 CLAUDE_CODE_AUTO_COMPACT_WINDOW と、モデルの窓の小さい方） 1 回差し戻し、引き継ぎ資料を ~/.local/state/claude-handoff/ に書かせて /clear を勧めさせる。/clear はユーザーが打つ。/clear のあと、その資料を読み込ませる（handoff_test.py がテスト）
+│   │   ├── handoff.py      Stop・SessionStart フック。コンテキストが 70%（CLAUDE_HANDOFF_PCT）を超えたら（窓は、settings.json の env で 40 万に固定した自動 compact の点 CLAUDE_CODE_AUTO_COMPACT_WINDOW と、モデルの窓の小さい方） 1 回差し戻し、引き継ぎ資料を ~/.local/state/claude-handoff/ に書かせて /clear を勧めさせる。/clear はユーザーが打つ。/clear のあと、その資料を読み込ませる（handoff_test.py がテスト）
 │   │   └── worklog-check.sh  Stop フック。記録していない作業があれば工数の記録を促す（判断は task-management-data の worklog.py check）
 │   └── skills.txt          gh skill install で入れる他人の skill の一覧（非公開のリポジトリのものは ~/dotfiles-private/claude/skills.txt）
 ├── antigravity/

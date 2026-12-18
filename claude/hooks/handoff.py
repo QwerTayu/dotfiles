@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """コンテキストが埋まってきたら、引き継ぎ資料を書かせて /clear を促し、/clear のあとに読み込ませる。
 
-- `handoff.py stop`（Stop フック）：最後の応答の入力トークンが窓の CLAUDE_HANDOFF_PCT%（既定 80）を超えたら、
+- `handoff.py stop`（Stop フック）：最後の応答の入力トークンが窓の CLAUDE_HANDOFF_PCT%（既定 70）を超えたら、
   そのセッションで 1 回だけ差し戻し、引き継ぎ資料を書いてユーザーに /clear を勧めるよう Claude に頼む。
   /clear を打つのはユーザー。Claude には打たせない（2026-12-16 にユーザーが決めた）。
+  既定を 70% にしたのは、差し戻せるのがターンの終わりだけだから。40 万の窓の自動 compact は約 36.7 万で起き、
+  80%（32 万）では余裕が 4.7 万しかなく、1 ターンでそれより多く増えるターンが本物の記録の 2.6% あった。
+  70%（28 万）なら余裕は 8.7 万で、それを超えるターンは 0.6%（2026-12-18 にユーザーが決めた）。
 - `handoff.py start`（SessionStart フック、matcher は clear）：同じ claude のプロセスで書かれた、まだ読んでいない
   引き継ぎ資料を done/ に移し、そのパスを渡して Read で読ませる（本文は渡さない）。
 
@@ -49,9 +52,9 @@ def state_dir() -> Path:
 
 def threshold() -> float:
     try:
-        return float(os.environ.get("CLAUDE_HANDOFF_PCT", "80"))
+        return float(os.environ.get("CLAUDE_HANDOFF_PCT", "70"))
     except ValueError:
-        return 80.0
+        return 70.0
 
 
 def compact_window() -> int | None:

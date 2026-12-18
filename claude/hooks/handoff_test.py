@@ -50,7 +50,7 @@ class HandoffTest(unittest.TestCase):
 
     def test_below_threshold_does_nothing(self):
         self.size("s1", 200_000)
-        self.assertIsNone(self.stop("s1", self.transcript(assistant(150_000))))
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(130_000))))
 
     def test_over_threshold_blocks_once(self):
         self.size("s1", 200_000)
@@ -62,11 +62,11 @@ class HandoffTest(unittest.TestCase):
         self.assertIsNone(self.stop("s1", path))  # 2 回目は差し戻さない
 
     def test_exactly_threshold_does_nothing(self):
-        # 「80% を超えたら」なので、ちょうど 80% では差し戻さない
+        # 「70% を超えたら」なので、ちょうど 70% では差し戻さない
         self.size("s1", 200_000)
-        self.assertIsNone(self.stop("s1", self.transcript(assistant(160_000))))
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(140_000))))
         self.size("s2", 200_000)
-        self.assertEqual(self.stop("s2", self.transcript(assistant(160_001)))["decision"], "block")
+        self.assertEqual(self.stop("s2", self.transcript(assistant(140_001)))["decision"], "block")
 
     def test_uses_window_size(self):
         # 100 万の窓なら、16.5 万トークンでは差し戻さない
@@ -74,10 +74,10 @@ class HandoffTest(unittest.TestCase):
         self.assertIsNone(self.stop("s1", self.transcript(assistant(165_000))))
 
     def test_uses_compact_window(self):
-        # compact の点が 40 万なら、100 万の窓でも 32 万を超えたところで差し戻す
+        # compact の点が 40 万なら、100 万の窓でも 28 万を超えたところで差し戻す
         self.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = "400000"
         self.size("s1", 1_000_000)
-        self.assertIsNone(self.stop("s1", self.transcript(assistant(320_000))))
+        self.assertIsNone(self.stop("s1", self.transcript(assistant(280_000))))
         self.size("s2", 1_000_000)
         out = self.stop("s2", self.transcript(assistant(340_000)))
         self.assertIn("85%（340,000 / 400,000 トークン）", out["reason"])
