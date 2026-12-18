@@ -91,6 +91,13 @@ class HandoffTest(unittest.TestCase):
         self.assertGreater(int(env.get("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS", "200000")), handoff_at)
         self.assertGreater(window - 33_000, handoff_at)  # 自動 compact は窓の約 3.3 万手前で起きる
 
+    def test_settings_allows_only_docs(self):
+        # Claude が触るのは資料（docs/ と docs/done/）だけ。size/・asked/・pending/ はフックの印なので、聞かずに書き換えさせない
+        allow = json.loads((HERE.parent / "settings.json").read_text())["permissions"]["allow"]
+        rules = [r for r in allow if "claude-handoff" in r]
+        self.assertEqual(sorted(rules), ["Edit(~/.local/state/claude-handoff/docs/**)",
+                                         "Read(~/.local/state/claude-handoff/docs/**)"])
+
     def test_compact_window_forms(self):
         # "400k" も読む。"auto"・10 万未満・窓より大きい値は窓のまま
         for v, size, tokens, blocks in (("400k", 1_000_000, 330_000, True), ("auto", 1_000_000, 330_000, False),
