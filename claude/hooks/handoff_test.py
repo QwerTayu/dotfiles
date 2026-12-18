@@ -224,15 +224,50 @@ class HandoffTest(unittest.TestCase):
         self.assertTrue(doc.exists())
         self.assertIn("テストの続き", self.start())  # 読み込ませないだけで、次の /clear では読み込ませる
 
-    def test_compact_or_resume_drops_pending(self):
-        # /clear を見送ったまま compact された、または同じプロセスで別の会話に切り替えたら、
-        # あとの別件の /clear で古い資料を読み込ませない。資料のファイルは残す
-        for source in ("compact", "resume"):
-            with self.subTest(source=source):
-                doc = self.handoff(f"s-{source}")
-                self.assertIsNone(self.run_hook("start", {"session_id": "x", "source": source, "cwd": self.cwd}))
-                self.assertIsNone(self.start())
-                self.assertTrue(doc.exists())
+    def skip_clear(self, sid):
+        """差し戻しのあと、ユーザーが /clear せずに次の入力をして、そのターンが終わった。"""
+        self.run_hook("stop", {"session_id": sid, "transcript_path": self.transcript(assistant(170_000)),
+                               "cwd": self.cwd, "stop_hook_active": False})
+
+    def test_compact_after_skipping_clear_drops_pending(self):
+        # /clear を見送ったまま compact されたら、あとの別件の /clear で古い資料を読み込ませない。資料のファイルは残す
+        doc = self.handoff("s1")
+        self.skip_clear("s1")
+        self.assertIsNone(self.run_hook("start", {"session_id": "s1", "source": "compact", "cwd": self.cwd}))
+        self.assertIsNone(self.start())
+        self.assertTrue(doc.exists())
+
+    def test_resume_drops_pending(self):
+        # 同じプロセスで別の会話に切り替えたら、あとの /clear で前の会話の資料を読み込ませない
+        doc = self.handoff("s1")
+        self.assertIsNone(self.run_hook("start", {"session_id": "other", "source": "resume", "cwd": self.cwd}))
+        self.assertIsNone(self.start())
+        self.assertTrue(doc.exists())
+
+    def test_compact_then_skip_drops_pending(self):
+        # 資料を書くターンの中で compact され、そのあとユーザーが /clear せずに続けた。別件の /clear では読み込ませない
+        self.handoff("s1")
+        self.run_hook("start", {"session_id": "s1", "source": "compact", "cwd": self.cwd})
+        self.skip_clear("s1")
+        self.assertIsNone(self.start())
+
+    def test_compact_before_clear_keeps_pending(self):
+        # 差し戻したあと、ユーザーが /clear する前に compact された（資料を書くターンの中、放置など）。
+        # 勧めたとおり /clear すれば、資料を読み込ませる
+        self.handoff("s1")
+        self.run_hook("stop", {"session_id": "s1", "transcript_path": self.transcript(assistant(170_000)),
+                               "cwd": self.cwd, "stop_hook_active": True})  # 資料を書いたターンの Stop
+        self.assertIsNone(self.run_hook("start", {"session_id": "s1", "source": "compact", "cwd": self.cwd}))
+        self.assertIn("テストの続き", self.start())
+
+    def test_skip_mark_needs_own_session(self):
+        # 別の会話の Stop は、このプロセスの pending/ に見送りの印を付けない
+        self.handoff("s1")
+        self.size("s2", 200_000)
+        self.handoff("s2")  # 同じプロセスで、あとの会話が差し戻された（pending/ は s2 の資料を指す）
+        self.skip_clear("s1")
+        self.run_hook("start", {"session_id": "s2", "source": "compact", "cwd": self.cwd})
+        self.assertIn("テストの続き", self.start())
 
     def test_compact_of_other_process_keeps_pending(self):
         self.handoff("s1")

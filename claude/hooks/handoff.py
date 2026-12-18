@@ -159,6 +159,48 @@ def prune(sid: str | None) -> None:
                 pass
 
 
+def add_mark(pending: Path, mark: str) -> None:
+    """pending/ に印（skipped か compacted）を足す。両方そろったら、pending/ を消す。
+
+    pending/ の 1 行目は資料のパス、2 行目からが印。
+    - skipped: 差し戻したあと、ユーザーが /clear せずに次の入力をして、そのターンが終わった（mark_skipped）。
+    - compacted: 差し戻したあと、compact された（start_context）。
+    /clear を見送ったまま compact されたら、資料はもう今の会話の続きではない。消さないと、あとで別件の
+    /clear をしたときに、古い資料を読み込ませてしまう（資料のファイルは docs/ に残る）。片方だけのうちは
+    消さない。資料を書いているターンの中や、/clear の前に放置したときに compact されても、勧めたとおり
+    /clear すれば資料を読み込ませる。
+    """
+    try:
+        lines = pending.read_text().splitlines()
+    except OSError:
+        return
+    if not lines:
+        return
+    marks = set(lines[1:]) | {mark}
+    if {"skipped", "compacted"} <= marks:
+        pending.unlink(missing_ok=True)
+    else:
+        pending.write_text("\n".join([lines[0], *sorted(marks)]) + "\n")
+
+
+def mark_skipped(asked: Path) -> None:
+    """差し戻したあと、/clear されずにふつうのターンが終わったら、この会話の pending/ に skipped の印を付ける。
+
+    差し戻しの続きのターン（資料を書くターン）の Stop は stop_hook_active が true なので、ここには来ない。
+    pending/ が、同じプロセスのあとの会話の資料を指しているときは付けない。
+    """
+    owner = owner_key()
+    if not owner:
+        return
+    pending = state_dir() / "pending" / owner
+    try:
+        first = pending.read_text().splitlines()[:1]
+        if first and first[0] == asked.read_text().strip():
+            add_mark(pending, "skipped")
+    except OSError:
+        pass
+
+
 def stop_reason(d: dict) -> str | None:
     """差し戻す理由。差し戻さないなら None。差し戻すときは印を付ける。"""
     sid, path = d.get("session_id"), d.get("transcript_path")
@@ -166,6 +208,8 @@ def stop_reason(d: dict) -> str | None:
         return None
     asked = state_dir() / "asked" / sid
     if asked.exists():
+        if not d.get("stop_hook_active"):
+            mark_skipped(asked)
         return None
     size = window_size(sid)
     if size and compact_window():
@@ -203,9 +247,8 @@ def stop_reason(d: dict) -> str | None:
 def start_context(d: dict) -> str | None:
     """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。
 
-    source が compact か resume のときは、そのプロセスの pending/ を消すだけ。/clear を見送ったまま compact
-    されたか、同じプロセスで別の会話に切り替えたので、残っている資料はもう今の会話の続きではない。消さないと、
-    あとで別件の /clear をしたときに、古い資料を読み込ませてしまう（資料のファイルは docs/ に残る）。
+    source が resume のとき（同じプロセスで別の会話に切り替えた）は、そのプロセスの pending/ を消す。
+    compact のときは compacted の印を足す（/clear を見送った印とそろったら消える。add_mark）。
     """
     source = d.get("source")
     if source not in ("clear", "compact", "resume"):
@@ -213,14 +256,18 @@ def start_context(d: dict) -> str | None:
     owner = owner_key()
     if not owner:
         return None
-    if source != "clear":
-        (state_dir() / "pending" / owner).unlink(missing_ok=True)
-        return None
     pending = state_dir() / "pending" / owner
     try:
-        raw = pending.read_text().strip()
+        lines = pending.read_text().splitlines()
     except OSError:
         return None
+    if source == "resume":
+        pending.unlink(missing_ok=True)
+    elif source == "compact":
+        add_mark(pending, "compacted")
+    if source != "clear":
+        return None
+    raw = lines[0].strip() if lines else ""
     pending.unlink()  # 資料が書かれていなくても、次の /clear に持ち越さない
     doc = Path(raw)
     # 空（書きかけで落ちたなど）だと Path("") が今のフォルダになり、そこに done/ を作ってしまう。
