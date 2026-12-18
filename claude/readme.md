@@ -90,6 +90,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 コンテキストが埋まる前に、引き継ぎ資料を書かせて /clear を勧めさせる。/clear はユーザーが打ち、Claude には打たせない（2026-12-18）。
 
 - 窓は、モデルの窓と、settings.json の env で 40 万に固定した自動 compact の点（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）の小さい方。70% は `CLAUDE_HANDOFF_PCT` で変えられる。
+- 窓を env にしたのは、フックがこの値を読めるようにするため（設定の `autoCompactWindow` はフックに渡らない）。env の値は `/autocompact` より優先されるので、`/autocompact` で窓を変えることはできない。画面に「CLAUDE_CODE_AUTO_COMPACT_WINDOW is set and takes precedence」と出る（2026-12-18 に見た）。
 - 放置したときの compact は、env の `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`（34 万）で、差し戻す点より上に回す。
 - 置き場所は `~/.local/state/claude-handoff/`（`CLAUDE_HANDOFF_DIR` で変えられる）。資料は `docs/`、読み込んだ資料は `docs/done/` に移る。`size/`・`asked/`・`pending/` はフックの印なので、settings の allow は `docs/` だけを許す。
 - テストは `python3 -I claude/hooks/handoff_test.py`。
