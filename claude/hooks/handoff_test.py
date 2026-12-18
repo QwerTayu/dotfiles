@@ -216,6 +216,14 @@ class HandoffTest(unittest.TestCase):
         self.assertLess(len(ctx), 2000)
         self.assertNotIn("長い資料", ctx)
 
+    def test_start_answers_the_current_input(self):
+        # 渡す文は /clear のあとの最初の入力と一緒に届く。その入力を後回しにさせず、残りの作業だけを止める
+        self.handoff("s1")
+        ctx = self.run_hook("start", {"session_id": "s2", "source": "clear", "cwd": self.cwd})["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("次の入力を待って", ctx)
+        self.assertIn("ユーザーの入力に答える", ctx)
+        self.assertIn("頼まれるまで始めない", ctx)
+
     def test_start_needs_clear_source(self):
         doc = self.handoff("s1")
         for payload in ({"session_id": "s2", "cwd": self.cwd},

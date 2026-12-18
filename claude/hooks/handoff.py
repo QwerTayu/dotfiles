@@ -289,7 +289,7 @@ def start_context(d: dict) -> str | None:
     doc.rename(moved)
     # 本文は入れず、パスだけを渡す。additionalContext は 1 万字を超えると先頭の 2,000 字に切られるため（R9）
     return (f"/clear の前の会話が、引き継ぎ資料を {moved} に残した。最初にこれを Read で全部読み、"
-            "それを前提に続きから作業する。読んだあとは、ユーザーの次の入力を待ってから動く。")
+            "それを前提に、ユーザーの入力に答える。資料の「残っていること」は、頼まれるまで始めない。")
 
 
 def main() -> None:
