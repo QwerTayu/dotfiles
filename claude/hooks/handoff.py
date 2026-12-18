@@ -20,6 +20,9 @@ SessionStart には前のセッションの ID が渡ってこないので、セ
 自動の compact が起きる点（CLAUDE_CODE_AUTO_COMPACT_WINDOW。settings.json の env で 40 万にしてある）が窓より小さければ、
 そちらを窓として数える。compact より先に引き継ぎ資料を書かせるため（2026-12-17 にユーザーが決めた）。
 statusline の context_window_size は、この値を入れても 100 万のまま（2026-12-17 に本物の claude で見た）。
+ほかに、20 万トークン以上の会話を約 55 分放置すると、入力なしで compact される（idleCompaction）。
+これが差し戻しより先に来ないよう、settings.json の env で CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS を 34 万にしてある。
+約 31 万トークンの claude を 1 時間放置して、既定では compact され、34 万では compact されないことを見た（2026-12-17）。
 
 Stop フックが動く時点では、そのターンの最後の応答がまだ会話の記録に書かれていない。測るのは 1 回前の API の呼び出しの分で、
 セッションの最初のターンでは何もしない（2026-12-16 に本物の claude で見た）。1 回分の遅れなので、判定には困らない。

@@ -82,6 +82,15 @@ class HandoffTest(unittest.TestCase):
         out = self.stop("s2", self.transcript(assistant(340_000)))
         self.assertIn("85%（340,000 / 400,000 トークン）", out["reason"])
 
+    def test_settings_compact_after_handoff(self):
+        # settings.json の compact の点が、差し戻す点より上にあるか。放置したときの compact（既定 20 万）が
+        # 差し戻しより先に来ると、資料を書かせる前に要約されてしまう
+        env = json.loads((HERE.parent / "settings.json").read_text())["env"]
+        window = int(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
+        handoff_at = window * float(env.get("CLAUDE_HANDOFF_PCT", "70")) / 100
+        self.assertGreater(int(env.get("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS", "200000")), handoff_at)
+        self.assertGreater(window - 33_000, handoff_at)  # 自動 compact は窓の約 3.3 万手前で起きる
+
     def test_compact_window_forms(self):
         # "400k" も読む。"auto"・10 万未満・窓より大きい値は窓のまま
         for v, size, tokens, blocks in (("400k", 1_000_000, 330_000, True), ("auto", 1_000_000, 330_000, False),
