@@ -82,6 +82,17 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | PermissionDenied（全部） | `asklog.py` | auto mode の分類器が止めた操作と理由を記録する |
 | Stop | `worklog-check.sh` | 記録していないターンでファイルを書き換えたかコミットしていたら、工数の記録を 1 回促す |
 | Stop | `verify.py` | ファイルを書き換えたあと確かめずに「直りました」などと書いて終えたら、1 回差し戻す（下の「確かめずに完了と言うのを差し戻す」） |
+| Stop | `handoff.py stop` | コンテキストが窓の 70% を超えたら、そのセッションで 1 回だけ差し戻し、引き継ぎ資料を書かせて /clear を勧めさせる（下の「引き継ぎ資料」） |
+| SessionStart（`clear\|compact\|resume`） | `handoff.py start` | /clear のあと、同じ claude のプロセスが書いた資料のパスを渡して読ませる。compact・resume では、資料の印を片付ける |
+
+### 引き継ぎ資料（handoff.py）
+
+コンテキストが埋まる前に、引き継ぎ資料を書かせて /clear を勧めさせる。/clear はユーザーが打ち、Claude には打たせない（2026-12-18）。
+
+- 窓は、モデルの窓と、settings.json の env で 40 万に固定した自動 compact の点（`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）の小さい方。70% は `CLAUDE_HANDOFF_PCT` で変えられる。
+- 放置したときの compact は、env の `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`（34 万）で、差し戻す点より上に回す。
+- 置き場所は `~/.local/state/claude-handoff/`（`CLAUDE_HANDOFF_DIR` で変えられる）。資料は `docs/`、読み込んだ資料は `docs/done/` に移る。`size/`・`asked/`・`pending/` はフックの印なので、settings の allow は `docs/` だけを許す。
+- テストは `python3 -I claude/hooks/handoff_test.py`。
 
 ### 確認の画面と止めた操作の記録（asklog.py）
 
