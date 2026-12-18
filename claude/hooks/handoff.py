@@ -77,10 +77,12 @@ def owner_key() -> str | None:
     実行ファイルの名前が claude のものを探す。それより上はたどらない（テストを claude の中で走らせたとき、
     外側の claude を拾わないため）。
     起動時刻を入れるのは、pid が別のプロセスに使い回されても取り違えないため。
-    CLAUDE_HANDOFF_OWNER があれば、それを使う（テスト用）。
+    CLAUDE_HANDOFF_OWNER があれば、それを使う（テスト用）。「-」なら、見つからなかったことにする
+    （テストを claude のすぐ下で走らせても、外側の claude を拾わないため）。
     """
-    if os.environ.get("CLAUDE_HANDOFF_OWNER"):
-        return os.environ["CLAUDE_HANDOFF_OWNER"]
+    forced = os.environ.get("CLAUDE_HANDOFF_OWNER")
+    if forced:
+        return None if forced == "-" else forced
     pid = os.getppid()
     for _ in range(2):
         if pid <= 1:

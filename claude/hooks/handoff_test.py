@@ -378,9 +378,24 @@ class HandoffTest(unittest.TestCase):
                 self.assertFalse((work / "done").exists())
                 self.assertTrue(other.exists())
 
+    def test_owner_dash_means_none_even_under_claude(self):
+        # テストの python が claude のすぐ下で動いても、「-」なら外側の claude を拾わない
+        fake = self.tmp / "bin" / "claude"
+        fake.parent.mkdir()
+        shutil.copy(shutil.which("bash", path="/opt/homebrew/bin:/usr/local/bin") or "/opt/homebrew/bin/bash", fake)
+        self.size("s1", 200_000)
+        (self.tmp / "stop.json").write_text(json.dumps(
+            {"session_id": "s1", "transcript_path": self.transcript(assistant(170_000)), "cwd": self.cwd}))
+        cmd = f"{sys.executable} -I {SCRIPT} stop < stop.json > stop.out; true"
+        r = subprocess.run([str(fake), "-c", cmd], cwd=self.tmp, capture_output=True, text=True,
+                           env={**self.env, "CLAUDE_HANDOFF_OWNER": "-"})
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("block", (self.tmp / "stop.out").read_text())
+        self.assertFalse((self.state / "pending").exists())
+
     def test_start_without_owner_does_nothing(self):
-        # claude のプロセスが見つからない（テストの親は python）ときは、差し戻しても読み込ませない
-        del self.env["CLAUDE_HANDOFF_OWNER"]
+        # claude のプロセスが見つからないときは、差し戻しても読み込ませない
+        self.env["CLAUDE_HANDOFF_OWNER"] = "-"  # 見つからなかったことにする
         self.handoff("s1")
         self.assertIsNone(self.start())
 
@@ -389,7 +404,7 @@ class HandoffTest(unittest.TestCase):
         self.size("s1", 200_000)
         with_owner = self.stop("s1", self.transcript(assistant(170_000)))["reason"]
         self.assertIn("この資料を読み込んだ新しい会話で続けられます", with_owner)
-        del self.env["CLAUDE_HANDOFF_OWNER"]
+        self.env["CLAUDE_HANDOFF_OWNER"] = "-"  # 見つからなかったことにする
         self.size("s2", 200_000)
         reason = self.stop("s2", self.transcript(assistant(170_000)))["reason"]
         self.assertNotIn("この資料を読み込んだ新しい会話で続けられます", reason)
