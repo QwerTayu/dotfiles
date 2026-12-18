@@ -251,7 +251,9 @@ def start_context(d: dict) -> str | None:
     compact のときは compacted の印を足す（/clear を見送った印とそろったら消える。add_mark）。
     """
     source = d.get("source")
-    if source not in ("clear", "compact", "resume"):
+    # サブエージェントの compact でも、親のセッション ID で SessionStart（compact）が動き、agent_id が付く
+    # （2026-12-18 に本物の claude で見た）。本体の会話は compact されていないので、何もしない
+    if source not in ("clear", "compact", "resume") or d.get("agent_id"):
         return None
     owner = owner_key()
     if not owner:

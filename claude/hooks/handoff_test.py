@@ -251,6 +251,14 @@ class HandoffTest(unittest.TestCase):
         self.skip_clear("s1")
         self.assertIsNone(self.start())
 
+    def test_subagent_compact_is_ignored(self):
+        # /clear を見送ったあと、サブエージェントが compact された。本体の会話は compact されていないので、資料の印は残す
+        self.handoff("s1")
+        self.skip_clear("s1")
+        self.run_hook("start", {"session_id": "s1", "source": "compact", "cwd": self.cwd,
+                                "agent_id": "abf86a6f1a6139ce5", "agent_type": "general-purpose"})
+        self.assertIn("テストの続き", self.start())
+
     def test_compact_before_clear_keeps_pending(self):
         # 差し戻したあと、ユーザーが /clear する前に compact された（資料を書くターンの中、放置など）。
         # 勧めたとおり /clear すれば、資料を読み込ませる
