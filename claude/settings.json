@@ -143,7 +143,7 @@
     ],
     "SessionStart": [
       {
-        "matcher": "clear",
+        "matcher": "clear|compact|resume",
         "hooks": [
           {
             "type": "command",

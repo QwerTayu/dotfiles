@@ -7,7 +7,7 @@
   既定を 70% にしたのは、差し戻せるのがターンの終わりだけだから。40 万の窓の自動 compact は約 36.7 万で起き、
   80%（32 万）では余裕が 4.7 万しかなく、1 ターンでそれより多く増えるターンが本物の記録の 2.6% あった。
   70%（28 万）なら余裕は 8.7 万で、それを超えるターンは 0.6%（2026-12-18 にユーザーが決めた）。
-- `handoff.py start`（SessionStart フック、matcher は clear）：同じ claude のプロセスで書かれた、まだ読んでいない
+- `handoff.py start`（SessionStart フック、matcher は clear|compact|resume）：同じ claude のプロセスで書かれた、まだ読んでいない
   引き継ぎ資料を done/ に移し、そのパスを渡して Read で読ませる（本文は渡さない）。
 
 資料は、フォルダではなく、フックを動かしている claude のプロセス（pid と起動時刻）に結び付ける。/clear のあとも
@@ -201,11 +201,20 @@ def stop_reason(d: dict) -> str | None:
 
 
 def start_context(d: dict) -> str | None:
-    """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。"""
-    if d.get("source") != "clear":
+    """/clear のあとに読み込ませる文。読み込ませる資料がなければ None。
+
+    source が compact か resume のときは、そのプロセスの pending/ を消すだけ。/clear を見送ったまま compact
+    されたか、同じプロセスで別の会話に切り替えたので、残っている資料はもう今の会話の続きではない。消さないと、
+    あとで別件の /clear をしたときに、古い資料を読み込ませてしまう（資料のファイルは docs/ に残る）。
+    """
+    source = d.get("source")
+    if source not in ("clear", "compact", "resume"):
         return None
     owner = owner_key()
     if not owner:
+        return None
+    if source != "clear":
+        (state_dir() / "pending" / owner).unlink(missing_ok=True)
         return None
     pending = state_dir() / "pending" / owner
     try:

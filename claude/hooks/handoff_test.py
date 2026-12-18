@@ -219,10 +219,27 @@ class HandoffTest(unittest.TestCase):
     def test_start_needs_clear_source(self):
         doc = self.handoff("s1")
         for payload in ({"session_id": "s2", "cwd": self.cwd},
-                        {"session_id": "s2", "source": "startup", "cwd": self.cwd},
-                        {"session_id": "s2", "source": "compact", "cwd": self.cwd}):
+                        {"session_id": "s2", "source": "startup", "cwd": self.cwd}):
             self.assertIsNone(self.run_hook("start", payload))
         self.assertTrue(doc.exists())
+        self.assertIn("テストの続き", self.start())  # 読み込ませないだけで、次の /clear では読み込ませる
+
+    def test_compact_or_resume_drops_pending(self):
+        # /clear を見送ったまま compact された、または同じプロセスで別の会話に切り替えたら、
+        # あとの別件の /clear で古い資料を読み込ませない。資料のファイルは残す
+        for source in ("compact", "resume"):
+            with self.subTest(source=source):
+                doc = self.handoff(f"s-{source}")
+                self.assertIsNone(self.run_hook("start", {"session_id": "x", "source": source, "cwd": self.cwd}))
+                self.assertIsNone(self.start())
+                self.assertTrue(doc.exists())
+
+    def test_compact_of_other_process_keeps_pending(self):
+        self.handoff("s1")
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p2"
+        self.run_hook("start", {"session_id": "x", "source": "compact", "cwd": self.cwd})
+        self.env["CLAUDE_HANDOFF_OWNER"] = "p1"
+        self.assertIn("テストの続き", self.start())
 
     def test_start_after_cd(self):
         # Stop のときは cd した先、/clear のあとは起動したフォルダ。同じプロセスなら読み込ませる
