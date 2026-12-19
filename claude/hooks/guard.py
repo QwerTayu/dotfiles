@@ -949,6 +949,19 @@ SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles
                "（入れる前に skillspector scan --no-llm で調べる）")
 
 
+def check_review_pending(cmd: str, cwd: str) -> str | None:
+    for c in commands(cmd, cwd, "gh"):
+        pick, _, repo = gh_parts(c)
+        if repo or pick not in (["pr", "create"], ["pr", "ready"], ["pr", "merge"]):
+            continue
+        top = git_out(c.cwd, "rev-parse", "--show-toplevel")
+        if top and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
+            return (f"{top}/REVIEW-PENDING.md があるので、レビューが終わっていません。"
+                    "ファイルを読んで何を待っているかを確認し、レビューを済ませてください。"
+                    "終わったらこのファイルを消してから打ち直してください。")
+    return None
+
+
 def check_gh_skill(cmd: str, cwd: str) -> str | None:
     """gh skill install（別名 add）で、一時の場所（--dir）以外へ入れるもの。"""
     for c in commands(cmd, cwd, "gh"):
@@ -2219,6 +2232,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         if r:
             return "deny", r, "secret"
         for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd)),
+                        ("review-pending", check_review_pending(cmd, cwd)),
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind

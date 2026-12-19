@@ -102,6 +102,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | API キー・トークン・秘密鍵・パスワード入りの URL（Bash・Write・Edit） | mistakes.md（秘密の値をコマンドに通さない） | 止める |
 | `herdr-core hold` を打つ、core が動いていないのに `hc` を打つ | CLAUDE.md（Herdr アプリ） | 止める |
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
+| worktree の一番上に `REVIEW-PENDING.md` があるときの `gh pr create`・`ready`・`merge`（`-R`・`--repo` でリポジトリを指定した場合は除く） | CLAUDE.md（レビューを後回しにするとき） | 止める |
 | main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
 | `cat`・`head`・`grep`・`sed` などが、秘密の場所（`~/.config/cctag`・`~/.config/gws*`・`client_secret*.json`・`.env`・`~/.ssh` の鍵・`~/.aws`・`~/.config/gh` など）や、それを含むフォルダを読む | 読んだ中身は会話と記録に入る（2026-12-11） | 読む場所を出して聞く |
 | `git diff`・`git log`・`git show` に `--output` が付く | settings の allow で聞かずに通るが、`--output` はファイルを書く（2026-12-11） | ユーザーに聞く |
