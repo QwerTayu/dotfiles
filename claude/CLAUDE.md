@@ -58,7 +58,7 @@
 - 構想・設計・段取り（オーケストレーション）は Claude がする。実装は Codex に頼む。レビューは Claude・Codex・agy の 3 人に頼む。
 - ブランチを切る作業（新しく作るもの・機能の追加）は Codex に頼む。main に直接コミットしてよい程度の小さい直し（設定の値・文書・Brewfile など）は、頼む手間の方が大きいので Claude が直す。
 - Codex の報告は、そのまま信じない。テストと確かめのコマンドは Claude が打ち直す。差分を読むのはレビュー役に任せる。
-- Codex は、worktree の中だけを書ける設定で起こし、承認の画面で止まらないようにする。止まっていないかは `hc wait` で見る（2026-12-17 に、止まった知らせを見落とした）。
+- Codex は `codex --no-daemon -s workspace-write -a never` で worktree の中で起こし、承認の画面で止まらないようにする。終わりは `hc wait` で待つ（2026-12-17 に、止まった知らせを見落とした）。この sandbox からはコミットと `hc send` ができないので、頼む文に「コミットせず、分け方を書く」と入れ、Claude が確かめてコミットする（`Assisted-by: Codex CLI` を付ける）。
 - Codex の使用量の上限で、実装する側を切り替える。使った割合は、いちばん新しい会話の記録（`ls -t ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1`）の最後の `rate_limits` で見る。`primary` が 5 時間の枠、`secondary` が週の枠で、`used_percent` が使った割合、`resets_at` が戻る時刻（UNIX 時刻）。
   - 5 時間の枠が 85% を超えたら: 枠がすぐ戻るなら待つ。戻るまで時間がかかるなら、agy に続きを頼む。
   - 週の枠が 85% を超えたら: 週の枠が戻るまで、Claude（サブエージェント）で実装する。
