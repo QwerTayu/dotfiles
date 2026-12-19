@@ -837,6 +837,42 @@ class SettingsAllow(unittest.TestCase):
             self.assertIsNone(re.fullmatch(r"Bash\(git (?:status|log|diff|show|worktree list)\*\)", e), e)
 
 
+class ReviewPending(unittest.TestCase):
+    def setUp(self):
+        import subprocess
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.outside = tmp.name
+        self.repo = Path(tmp.name) / "repo"
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        (self.repo / "sub").mkdir()
+        self.marker = self.repo / "REVIEW-PENDING.md"
+        self.marker.touch()
+
+    def test_pending(self):
+        for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
+            result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
+            self.assertEqual(result[0], "deny", cmd)
+            self.assertIn("REVIEW-PENDING.md", result[1])
+
+    def test_cd(self):
+        self.assertIsNotNone(guard.check_review_pending("cd repo/sub && gh pr create", self.outside))
+        self.assertIsNone(guard.check_review_pending("cd .. && gh pr create", str(self.repo)))
+
+    def test_clear(self):
+        self.marker.unlink()
+        self.assertIsNone(guard.check_review_pending("gh pr create", str(self.repo)))
+
+    def test_outside(self):
+        (Path(self.outside) / "REVIEW-PENDING.md").touch()
+        self.assertIsNone(guard.check_review_pending("gh pr merge 12", self.outside))
+
+    def test_unrelated(self):
+        for cmd in ("gh -R owner/repo pr merge 12", "gh pr ready --repo=owner/repo",
+                    "gh pr view", "gh pr list", "gh pr comment 12"):
+            self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
+
+
 class RuleTable(unittest.TestCase):
     """mistakes.md の「強制」の行に書いた関数が、本当にあるか（pstack の /correct の rule table。2026-12-11）。"""
     MISTAKES = Path.home() / ".claude/rules/mistakes.md"
