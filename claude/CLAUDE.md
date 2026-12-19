@@ -50,9 +50,21 @@
 
 - この Mac では、Claude Code のほかに agy（Antigravity CLI、`/opt/homebrew/bin/agy`）と Codex CLI（`/opt/homebrew/bin/codex`）が使える。どちらも Claude 以外のモデルで動く。
 - どちらも Claude Code と同じ決まりを読む（agy は `~/.gemini/config/rules/`、Codex は `~/.codex/AGENTS.md`。中身は dotfiles の `antigravity/`・`codex/`）。
-- 頼むのは、ユーザーに言われたときだけにする。別のモデルの目が役に立ちそうなとき（レビュー、行き詰まった調査など）は、Claude から提案だけする。
 - 頼むときは、ヘッドレス（`agy -p`・`codex exec`）を使わず、対話型で進める。既存の agy・Codex のペインに `hc send` で頼むか、新しいペインで立ち上げて頼み、`hc wait`・`hc read` で結果を読む（skill `herdr-core`。agy は 2026-12-08、Codex は 2026-12-14 に決めた）。
 - レビューに使う手順は skill `review-subagent` にある。工数は `worklog.py` の sweep が足すので、Claude が書かなくてよい。
+
+## 役割の分け方（2026-12-19 に決めた）
+
+- 構想・設計・段取り（オーケストレーション）は Claude がする。実装は Codex に頼む。レビューは Claude・Codex・agy の 3 人に頼む。
+- ブランチを切る作業（新しく作るもの・機能の追加）は Codex に頼む。main に直接コミットしてよい程度の小さい直し（設定の値・文書・Brewfile など）は、頼む手間の方が大きいので Claude が直す。
+- Codex の報告は、そのまま信じない。テストと確かめのコマンドは Claude が打ち直す。差分を読むのはレビュー役に任せる。
+- Codex は、worktree の中だけを書ける設定で起こし、承認の画面で止まらないようにする。止まっていないかは `hc wait` で見る（2026-12-17 に、止まった知らせを見落とした）。
+- Codex の使用量の上限で、実装する側を切り替える。使った割合は、いちばん新しい会話の記録（`ls -t ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1`）の最後の `rate_limits` で見る。`primary` が 5 時間の枠、`secondary` が週の枠で、`used_percent` が使った割合、`resets_at` が戻る時刻（UNIX 時刻）。
+  - 5 時間の枠が 85% を超えたら: 枠がすぐ戻るなら待つ。戻るまで時間がかかるなら、agy に続きを頼む。
+  - 週の枠が 85% を超えたら: 週の枠が戻るまで、Claude（サブエージェント）で実装する。
+- 実装したモデルは、自分の書いたコミットの主なレビュー役にしない（どのコミットを誰が書いたかは、`Assisted-by` の行で分かる）。途中で実装する側が替わったときは、Codex の枠が戻るのを待ち、3 人それぞれに、自分の書いていないコミットを重点的に見てもらう。待てないときは、空いた分を Claude のサブエージェントで埋め、そのことを結果に書く。
+- レビューを後回しにするときは、worktree の一番上に `REVIEW-PENDING.md`（何を・誰が書いたか・Codex の枠が戻る時刻・頼むレビュー役）を書き、戻る時刻に CronCreate で 1 回だけの予約を入れる。会話が要約されたりセッションが終わったりしても、ファイルは残る。レビューが終わったら消す。`guard.py` の `check_review_pending` が、このファイルがある worktree からの PR の作成・ready・マージを止める。
+- 2027-01-02 までは試しの期間とする。Codex に頼んだ実装の結果を、task-management-data の `knowledge/codex-evaluation.md` に 1 件 1 行で書く。
 
 # cctag
 
