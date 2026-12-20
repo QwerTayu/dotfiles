@@ -858,6 +858,20 @@ class ReviewPending(unittest.TestCase):
         for args in ("ready --undo=false", "create --title --help"):
             self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
 
+    def test_repo_target(self):
+        import subprocess
+        check = lambda cmd: guard.check_review_pending(cmd, str(self.repo))
+        self.assertIsNotNone(check("gh pr merge -R other/repo"))
+        subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "git@github.com:Me/Repo.git"], check=True)
+        for cmd in ("gh -R me/repo pr merge", "gh pr create --title '--repo=x/y'",
+                    "gh pr merge --repo=$UNKNOWN", "GH_REPO=me/repo gh pr ready",
+                    "gh pr merge https://github.com/me/repo/pull/3"):
+            self.assertIsNotNone(check(cmd), cmd)
+        for cmd in ("gh -R=other/repo pr merge", "gh pr ready -Rother/repo",
+                    "gh pr create --repo other/repo", "gh pr merge --repo=other/repo",
+                    "GH_REPO=other/repo gh pr merge", "gh pr merge https://github.com/other/repo/pull/3"):
+            self.assertIsNone(check(cmd), cmd)
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
@@ -877,8 +891,7 @@ class ReviewPending(unittest.TestCase):
         self.assertIsNone(guard.check_review_pending("gh pr merge 12", self.outside))
 
     def test_unrelated(self):
-        for cmd in ("gh -R owner/repo pr merge 12", "gh pr ready --repo=owner/repo",
-                    "gh pr view", "gh pr list", "gh pr comment 12"):
+        for cmd in ("gh pr view", "gh pr list", "gh pr comment 12"):
             self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
 
 

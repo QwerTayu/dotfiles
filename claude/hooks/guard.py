@@ -949,7 +949,17 @@ SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles
                "（入れる前に skillspector scan --no-llm で調べる）")
 
 
-def pr_arguments(c: Cmd):
+def other_pr_repo(top: str, target: str) -> bool:
+    name = r"[\w.-]+/[\w.-]+"
+    dest = re.fullmatch(rf"(?:github\.com/)?({name})", target, re.I)
+    if not dest:
+        return False
+    origin = git_out(top, "remote", "get-url", "origin") or ""
+    source = re.fullmatch(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)({name})/?", origin, re.I)
+    return bool(source and source[1].lower().removesuffix(".git") != dest[1].lower())
+
+
+def pr_arguments(c: Cmd, action: str):
     """値を取るオプションは次の語が - で始まっても値として消費する。"""
     values = ("--repo", "--head", "--base", "--title", "--body", "--body-file", "--template",
               "--assignee", "--label", "--milestone", "--project", "--reviewer", "--recover",
@@ -967,7 +977,7 @@ def pr_arguments(c: Cmd):
             yield key, value if sep else next(words, "") if key in values else "true"
         else:
             for i, letter in enumerate(word[1:], 2):
-                if letter in "RHBTtbFalmpres":
+                if letter in ("RtbF" if action == "merge" else "RHBTtbFalmpr"):
                     yield "-" + letter, word[i:].removeprefix("=") if word[i:] else next(words, "")
                     break
                 yield "-" + letter, "true"
@@ -975,15 +985,21 @@ def pr_arguments(c: Cmd):
 
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     for c in commands(cmd, cwd, "gh"):
-        pick, _, repo = gh_parts(c)
-        if repo or pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
+        pick, _, _ = gh_parts(c)
+        if pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
             continue
-        options = dict(pr_arguments(c))
+        args = list(pr_arguments(c, pick[1]))
+        options = dict(args)
+        pos = [value for key, value in args if not key][2:]
+        repo = next((value for key, value in reversed(args) if key in ("-R", "--repo")), c.env.get("GH_REPO", ""))
+        if pos and "://" in pos[0]:
+            url = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+/?", pos[0], re.I)
+            repo = url[1] if url else ""
         if options.get("--help") == "true" or "-h" in options or (
                 pick[1] == "ready" and options.get("--undo") == "true"):
             continue
         top = git_out(c.cwd, "rev-parse", "--show-toplevel")
-        if top and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
+        if top and not other_pr_repo(top, repo) and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
             return (f"{top}/REVIEW-PENDING.md があるので、レビューが終わっていません。"
                     "ファイルを読んで何を待っているかを確認し、レビューを済ませてください。"
                     "終わったらこのファイルを消してから打ち直してください。")
