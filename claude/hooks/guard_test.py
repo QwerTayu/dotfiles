@@ -872,6 +872,12 @@ class ReviewPending(unittest.TestCase):
                     "GH_REPO=other/repo gh pr merge", "gh pr merge https://github.com/other/repo/pull/3"):
             self.assertIsNone(check(cmd), cmd)
 
+    def test_uncertain_cd(self):
+        for cmd in ("false && cd ..; gh pr merge", "mkdir d && cd d && gh pr create",
+                    'cd "$(git rev-parse --show-toplevel)" && gh pr merge', 'cd "$D" && gh pr merge'):
+            self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
+        self.assertIsNotNone(guard.check_review_pending("cd repo/missing && gh pr merge", self.outside))
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})

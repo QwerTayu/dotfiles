@@ -983,6 +983,20 @@ def pr_arguments(c: Cmd, action: str):
                 yield "-" + letter, "true"
 
 
+def review_roots(c: Cmd, cwd: str):
+    # mkdir で作る予定の場所も、フックが動く時点ではまだない。
+    path = os.path.abspath(c.cwd)
+    while not os.path.isdir(path) and path != os.path.dirname(path):
+        path = os.path.dirname(path)
+    paths = [path]
+    if not c.sure or not os.path.isdir(c.cwd):
+        paths.append(cwd)
+    for directory in dict.fromkeys(paths):
+        top = git_out(directory, "rev-parse", "--show-toplevel")
+        if top:
+            yield top
+
+
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     for c in commands(cmd, cwd, "gh"):
         pick, _, _ = gh_parts(c)
@@ -998,8 +1012,9 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
         if options.get("--help") == "true" or "-h" in options or (
                 pick[1] == "ready" and options.get("--undo") == "true"):
             continue
-        top = git_out(c.cwd, "rev-parse", "--show-toplevel")
-        if top and not other_pr_repo(top, repo) and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
+        for top in review_roots(c, cwd):
+            if other_pr_repo(top, repo) or not os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
+                continue
             return (f"{top}/REVIEW-PENDING.md があるので、レビューが終わっていません。"
                     "ファイルを読んで何を待っているかを確認し、レビューを済ませてください。"
                     "終わったらこのファイルを消してから打ち直してください。")
