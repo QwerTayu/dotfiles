@@ -15,6 +15,14 @@ paint() {
   printf '\033[%sm%s\033[0m' "$color" "$text"
 }
 
+# 窓の大きさ（20 万か 100 万か）を、セッションごとに書き残す。フックには渡ってこないので、hooks/handoff.py がここから読む
+sid="$(get .session_id)"
+size="$(get .context_window.context_window_size)"
+if [ -n "$sid" ] && [ -n "$size" ]; then
+  sizes="${CLAUDE_HANDOFF_DIR:-$HOME/.local/state/claude-handoff}/size"
+  [ "$(cat "$sizes/$sid" 2>/dev/null)" = "$size" ] || { mkdir -p "$sizes" && printf '%s' "$size" > "$sizes/$sid"; }
+fi
+
 model="$(get .model.display_name)"
 effort="$(get .effort.level)"
 org="$(jq -r '.oauthAccount.organizationName // empty' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)"

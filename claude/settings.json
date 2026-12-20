@@ -1,5 +1,9 @@
 {
   "cleanupPeriodDays": 3650,
+  "env": {
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000",
+    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "340000"
+  },
   "permissions": {
     "allow": [
       "Bash(cd *)",
@@ -40,7 +44,9 @@
       "Edit(~/Documents/TMLlaboratory/**)",
       "Edit(~/Documents/nutmeg/**)",
       "Edit(~/Documents/nut/**)",
-      "Edit(~/Documents/task-management-data/**)"
+      "Edit(~/Documents/task-management-data/**)",
+      "Edit(~/.local/state/claude-handoff/docs/**)",
+      "Read(~/.local/state/claude-handoff/docs/**)"
     ],
     "deny": [
       "Bash(*gws auth export*)",
@@ -141,6 +147,21 @@
           {
             "type": "command",
             "command": "python3 -I $HOME/dotfiles/claude/hooks/verify.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/handoff.py stop"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "clear|compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/dotfiles/claude/hooks/handoff.py start"
           }
         ]
       }
