@@ -894,6 +894,14 @@ class ReviewPending(unittest.TestCase):
         for args in ("create", "merge other", "create --head other", "merge", "create --title pending"):
             self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
 
+    def test_global_ignore(self):
+        import subprocess
+        root = Path(__file__).resolve().parents[2]
+        for path in ("REVIEW-PENDING.md", ".claude/settings.local.json"):
+            result = subprocess.run(["git", "-C", self.repo, "-c", f"core.excludesFile={root / 'git/ignore'}",
+                                     "check-ignore", "-q", path])
+            self.assertEqual(result.returncode, 0, path)
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})

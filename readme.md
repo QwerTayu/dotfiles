@@ -10,7 +10,8 @@ dotfiles/
 │   ├── bash_profile        → ~/.bash_profile
 │   └── bashrc              → ~/.bashrc
 ├── git/
-│   └── gitconfig           → ~/.gitconfig
+│   ├── gitconfig           → ~/.gitconfig
+│   └── ignore              → ~/.config/git/ignore
 ├── homebrew/
 │   ├── Brewfile            アプリ・コマンド・VS Code拡張機能の一覧
 │   └── brew-check.sh       → ~/.local/bin/brew-check（更新があれば通知する。launchd が毎日実行）

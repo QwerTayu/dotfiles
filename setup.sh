@@ -18,6 +18,7 @@ link() {
 link bash/bash_profile               .bash_profile
 link bash/bashrc                     .bashrc
 link git/gitconfig                   .gitconfig
+link git/ignore                      .config/git/ignore
 link vscode/settings.json            "Library/Application Support/Code/User/settings.json"
 link vscode/keybindings.json         "Library/Application Support/Code/User/keybindings.json"
 link vscode/snippets                 "Library/Application Support/Code/User/snippets"
