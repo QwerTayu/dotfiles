@@ -949,10 +949,38 @@ SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles
                "（入れる前に skillspector scan --no-llm で調べる）")
 
 
+def pr_arguments(c: Cmd):
+    """値を取るオプションは次の語が - で始まっても値として消費する。"""
+    values = ("--repo", "--head", "--base", "--title", "--body", "--body-file", "--template",
+              "--assignee", "--label", "--milestone", "--project", "--reviewer", "--recover",
+              "--author-email", "--subject", "--match-head-commit")
+    words = iter(c.words[1:])
+    for word in words:
+        if word == "--":
+            for value in words:
+                yield "", value
+            break
+        if not word.startswith("-"):
+            yield "", word
+        elif word.startswith("--"):
+            key, sep, value = word.partition("=")
+            yield key, value if sep else next(words, "") if key in values else "true"
+        else:
+            for i, letter in enumerate(word[1:], 2):
+                if letter in "RHBTtbFalmpres":
+                    yield "-" + letter, word[i:].removeprefix("=") if word[i:] else next(words, "")
+                    break
+                yield "-" + letter, "true"
+
+
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     for c in commands(cmd, cwd, "gh"):
         pick, _, repo = gh_parts(c)
         if repo or pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
+            continue
+        options = dict(pr_arguments(c))
+        if options.get("--help") == "true" or "-h" in options or (
+                pick[1] == "ready" and options.get("--undo") == "true"):
             continue
         top = git_out(c.cwd, "rev-parse", "--show-toplevel")
         if top and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):

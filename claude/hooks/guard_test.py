@@ -852,6 +852,12 @@ class ReviewPending(unittest.TestCase):
     def test_new(self):
         self.assertIsNotNone(guard.check_review_pending("gh pr new", str(self.repo)))
 
+    def test_help_undo(self):
+        for args in ("ready --undo", "create --help", "new -h", "merge -h", "ready --help"):
+            self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+        for args in ("ready --undo=false", "create --title --help"):
+            self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
