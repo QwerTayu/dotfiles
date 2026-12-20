@@ -102,7 +102,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | API キー・トークン・秘密鍵・パスワード入りの URL（Bash・Write・Edit） | mistakes.md（秘密の値をコマンドに通さない） | 止める |
 | `herdr-core hold` を打つ、core が動いていないのに `hc` を打つ | CLAUDE.md（Herdr アプリ） | 止める |
 | `/tmp` や scratchpad で `gws` を打つ | CLAUDE.md（gws） | 止める |
-| worktree の一番上に `REVIEW-PENDING.md` があるときの `gh pr create`・`ready`・`merge`（`-R`・`--repo` でリポジトリを指定した場合は除く） | CLAUDE.md（レビューを後回しにするとき） | 止める |
+| 同じリポジトリのいずれかの worktree の一番上に `REVIEW-PENDING.md` があるときの `gh pr create`（別名 `new`）・`ready`・`merge`（例外は表の下） | CLAUDE.md（レビューを後回しにするとき） | 印のパスをすべて出して止める |
 | main のチェックアウトで `git switch -c`・`checkout -b`（一時の場所に作った試しのリポジトリは除く） | CLAUDE.md（Herdr アプリ） | 止める |
 | `cat`・`head`・`grep`・`sed` などが、秘密の場所（`~/.config/cctag`・`~/.config/gws*`・`client_secret*.json`・`.env`・`~/.ssh` の鍵・`~/.aws`・`~/.config/gh` など）や、それを含むフォルダを読む | 読んだ中身は会話と記録に入る（2026-12-11） | 読む場所を出して聞く |
 | `git diff`・`git log`・`git show` に `--output` が付く | settings の allow で聞かずに通るが、`--output` はファイルを書く（2026-12-11） | ユーザーに聞く |
@@ -110,6 +110,11 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
 | `rm` の消し先が、一時の場所（`/tmp`・`/var/folders`・scratchpad・レビュー役の worktree）の外にあり、戻せない。変数で読めない | settings の `Bash(rm *)` の代わり。戻せるもの（gitignore 済みの作り直せる生成物 `node_modules`・`.wrangler`・`dist` など、コミット済みで変更のないもの）は聞かない（2026-12-11、pstack の「元に戻せる作業は聞かない」）。このセッションで作ったもの（`SessionMade`）も聞かない。作ったとみなすのは、git で管理しておらず、作られた時刻がセッションの始まり（最後のコンパクションより後）より後で、作った証拠があるものだけ。証拠は、Write が新しく作ったと返したパスと、成功した Bash の書き込み先（`>`・`touch`・`mkdir`・`tee`・`cp`/`mv` の行き先・`git clone` の行き先）。名前が出てきただけのもの、Edit や `sed -i` で書き換えただけのもの、失敗・拒否した呼び出しは数えない | 消し先とその場所（git の中か外か）を出して聞く |
 | 確認の画面が出るコマンド（上の 2 つと、下の `git push`・`gh pr`・`gh issue`）に description がない | 確認の画面で何をするかが分かるように | 止めて、description を付けて打ち直させる |
 
+- レビューの印は、フックの開始場所と、`cd` や `env -C`（`--chdir`）で移った場所のリポジトリで、すべての worktree を調べる。PR 番号やブランチ、`--head` では絞らない。
+  - ヘルプ（`--help`・`-h`）、`ready --undo`、`merge --disable-auto` は止めない。`=false` を付けた場合は例外にならない。
+  - `ready` と `merge` は、宛先がすべての remote（`origin`・`upstream` など）と違うと分かれば止めない。owner/repo は大文字と小文字の違いと末尾の `.git` を無視して比べる。比べられなければ止める。
+  - 宛先は PR の URL、`-R`・`--repo`、`GH_REPO` の順に見る。`GH_REPO` はコマンド直前に代入した値か、export されて `env -u`・`env -i` で消されていない値だけを使う。
+  - `create` と `new` は、宛先を変えても手元の変更を PR にできるので止める。
 - 秘密の場所を読む判定（`check_secret_read`）は、`cat` などの読むコマンドの形だけを見る。`python3 -c "open(...)"`・`node -e`・`source`・`.` のように、別のプログラムの中で読む形は見分けられない（PR #21 の確かめ役の 10。決まりの文が頼り）。
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
 - テストに偽のトークンを書くときは、文字列をつないで作る（そのまま書くと、このフックが Write を止める）。
