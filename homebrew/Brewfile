@@ -101,6 +101,8 @@ cask "swiftbar"
 cask "thebrowsercompany-dia"
 # Open-source code editor
 cask "visual-studio-code"
+# Meeting recorder, transcriber and note taker
+cask "yogurt"
 mas "GarageBand", id: 682658836
 mas "iMovie", id: 408981434
 mas "Keynote", id: 361285480
