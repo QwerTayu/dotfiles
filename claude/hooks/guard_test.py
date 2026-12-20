@@ -888,19 +888,67 @@ class ReviewPending(unittest.TestCase):
     def test_popd(self):
         self.check_from_unrelated_repo("pushd /tmp && popd && gh pr merge")
 
-    def test_repo_target(self):
+    def remote(self, name="origin", url="git@github.com:Me/Repo.git"):
         import subprocess
+        subprocess.run(["git", "-C", self.repo, "remote", "add", name, url], check=True)
+
+    def test_repo_target(self):
         check = lambda cmd: guard.check_review_pending(cmd, str(self.repo))
         self.assertIsNotNone(check("gh pr merge -R other/repo"))
-        subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", "git@github.com:Me/Repo.git"], check=True)
+        self.remote()
         for cmd in ("gh -R me/repo pr merge", "gh pr create --title '--repo=x/y'",
                     "gh pr merge --repo=$UNKNOWN", "GH_REPO=me/repo gh pr ready",
-                    "gh pr merge https://github.com/me/repo/pull/3"):
-            self.assertIsNotNone(check(cmd), cmd)
+                    "gh pr merge https://github.com/me/repo/pull/3", "gh pr create --repo other/repo",
+                    "GH_REPO=other/repo gh pr new", "gh pr create -Rother/repo"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(check(cmd))
         for cmd in ("gh -R=other/repo pr merge", "gh pr ready -Rother/repo",
-                    "gh pr create --repo other/repo", "gh pr merge --repo=other/repo",
+                    "gh pr --repo other/repo merge", "gh pr merge --repo=other/repo", "gh pr merge -sRother/repo",
                     "GH_REPO=other/repo gh pr merge", "gh pr merge https://github.com/other/repo/pull/3"):
             self.assertIsNone(check(cmd), cmd)
+
+    def test_fork_remotes(self):
+        self.remote()
+        self.remote("upstream", "https://github.com/Upstream/Repo.git")
+        for cmd in ("gh pr create -R Upstream/repo", "gh pr merge feat -R upstream/repo",
+                    "gh pr ready https://github.com/Upstream/Repo/pull/31", "gh pr merge -R Me/Repo"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)))
+        other = "gh pr merge -R other/repo"
+        self.assertIsNone(guard.check_review_pending(other, str(self.repo)))
+        self.remote("unknown", "/some/path")
+        self.assertIsNotNone(guard.check_review_pending(other, str(self.repo)))
+
+    def test_repo_suffix(self):
+        self.remote()
+        for cmd in ("gh pr merge -R Me/Repo.git", "gh pr ready -R github.com/Me/Repo.git",
+                    "GH_REPO=Me/Repo.git gh pr merge", "gh pr merge --repo=me/REPO.GIT"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)))
+
+    def test_remote_push_url(self):
+        import subprocess
+        self.remote()
+        subprocess.run(["git", "-C", self.repo, "remote", "set-url", "--push", "origin",
+                        "ssh://git@github.com/team/repo.git"], check=True)
+        self.assertIsNotNone(guard.check_review_pending("gh pr ready -R team/repo", str(self.repo)))
+
+    def test_gh_repo_export(self):
+        self.remote()
+        for prefix in ("GH_REPO=other/repo;", "export GH_REPO=other/repo; env -u GH_REPO",
+                       "export GH_REPO=other/repo; env -i", "GH_REPO=other/repo env --unset=GH_REPO",
+                       "export GH_REPO=other/repo; export -n GH_REPO;", "export GH_REPO=other/repo; unset GH_REPO;",
+                       "false && export GH_REPO=other/repo;", "export GH_REPO=other/repo; env -u $VAR"):
+            with self.subTest(prefix=prefix):
+                self.assertIsNotNone(guard.check_review_pending(prefix + " gh pr merge 31", str(self.repo)))
+        for prefix in ("export GH_REPO=other/repo;", "GH_REPO=other/repo; export GH_REPO;",
+                       "env -i GH_REPO=other/repo", "export GH_REPO=other/repo; env -u OTHER"):
+            self.assertIsNone(guard.check_review_pending(prefix + " gh pr ready 31", str(self.repo)), prefix)
+
+    def test_gh_repo_child_shell(self):
+        self.remote()
+        cmd = "export GH_REPO=other/repo; env -i bash -c 'gh pr merge 31'"
+        self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)))
 
     def test_uncertain_cd(self):
         for cmd in ("false && cd ..; gh pr merge", "mkdir d && cd d && gh pr create",

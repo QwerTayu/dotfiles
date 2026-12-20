@@ -42,12 +42,14 @@ class Unreadable(Exception):
 class Cmd:
     """動くコマンド 1 つ。words は引用符を外し、読める変数を展開した語。読めない変数や $( ) は $ のまま残る。"""
 
-    def __init__(self, words, env, cwd, sure, loop):
-        self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
-        self.name = os.path.basename(words[0])
-        self.xargs = False  # xargs から動く：引数は標準入力から来る
+    def __init__(self, raw, env, cwd, sure, loop, repo_exported):
+        self.env, self.cwd, self.sure, self.loop = env, cwd, sure, loop
+        self.repo_exported = repo_exported
         self.env_dirs: list[str] = []  # env -C の移動先。シェル自体の cwd は変わらない
-        self.wrapped = False  # timeout・nohup などの前置きが付いている
+        self.words = unwrap(raw, self)
+        self.name = os.path.basename(self.words[0])
+        self.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(self.words)])
+        self.wrapped = len(self.words) != len(raw)
         self.there = False  # cwd が今あるか、同じコマンドの中で作る
 
 
@@ -61,7 +63,7 @@ def arith_end(s: str, k: int) -> int | None:
     return None
 
 
-def unwrap(words: list[str], env: dict, env_dirs: list[str]) -> list[str]:
+def unwrap(words: list[str], cmd: Cmd) -> list[str]:
     """timeout 60 git push や env A=1 git push の、前置きを外す。"""
     while words:
         name, i = os.path.basename(words[0]), 1
@@ -88,16 +90,26 @@ def unwrap(words: list[str], env: dict, env_dirs: list[str]) -> list[str]:
                 break
             if name == "env":
                 if w in ("-C", "--chdir") and i < len(words):
-                    env_dirs.append(words[i])
+                    cmd.env_dirs.append(words[i])
                 elif w.startswith(("-C", "--chdir=")):
-                    env_dirs.append(w[2:] if w.startswith("-C") else w.split("=", 1)[1])
+                    cmd.env_dirs.append(w[2:] if w.startswith("-C") else w.split("=", 1)[1])
+                elif w in ("-i", "--ignore-environment"):
+                    cmd.repo_exported = False
+                elif w == "--unset" or w.startswith(("-u", "--unset=")):
+                    var = w.removeprefix("--unset=").removeprefix("-u")
+                    if w in ("-u", "--unset") and i < len(words):
+                        var = words[i]
+                    if var == "GH_REPO" or "$" in var:
+                        cmd.repo_exported = False
             if w in WRAPPER_LONG or (len(w) == 2 and w[1] in WRAPPERS[name]):
                 i += 1
         if name in ("timeout", "gtimeout", "script"):
             i += 1  # 秒数、記録するファイル
         while name in ("env", "sudo") and i < len(words) and ASSIGN.fullmatch(words[i]):
             m = ASSIGN.fullmatch(words[i])
-            env[m.group(1)] = m.group(3)
+            cmd.env[m.group(1)] = m.group(3)
+            if m.group(1) == "GH_REPO":
+                cmd.repo_exported = not m.group(2)
             i += 1
         if i >= len(words):
             return words
@@ -131,6 +143,8 @@ class Shell:
     def __init__(self, s: str, cwd: str, parent: Shell | None = None):
         self.s, self.i, self.cwd = s, 0, cwd
         self.env, self.sure, self.loop, self.block, self.quiet = {}, True, 0, 0, False
+        # env にはシェルだけの変数も入る。別のリポジトリと判断するには gh に渡る必要がある。
+        self.repo_exported = parent.repo_exported if parent else "GH_REPO" in os.environ
         self.nest = 0
         if parent is None:
             self.root = self
@@ -233,11 +247,18 @@ class Shell:
                 self.end_word()
             self.put(v, in_quote)
 
-    def nested(self, text: str, params: list[str] | None = None) -> Shell:
+    def nested(self, text: str, params: list[str] | None = None, shell: Cmd | None = None) -> Shell:
         """bash -c や eval に渡した文字列、heredoc で bash に渡した本文を読む。"""
         if "__HEREDOC__" in text or text.startswith("$"):
             self.root.opaque = self.root.opaque or not self.root.mute
         c = Shell(text, self.cwd, self)
+        if shell:
+            c.repo_exported = shell.repo_exported
+            if "GH_REPO" in shell.env or "GH_REPO" in os.environ:
+                c.env["GH_REPO"] = shell.env.get("GH_REPO", os.environ.get("GH_REPO")) if c.repo_exported else "$GH_REPO"
+            for directory in shell.env_dirs:
+                c.cwd = os.path.join(c.cwd, directory)
+            c.chain_start = c.state()
         c.params = params if params is not None else c.params
         c.run()
         return c
@@ -246,13 +267,14 @@ class Shell:
         """eval のように、今のシェルで動いた子の cd と変数を引き継ぐ。"""
         if c.cwd != self.cwd:
             self.sure, self.sure_chain = False, None
-        self.cwd, self.env = c.cwd, c.env
+        self.cwd, self.env, self.repo_exported = c.cwd, c.env, c.repo_exported
 
     def state(self) -> tuple:
-        return self.cwd, dict(self.env), self.sure, self.sure_chain
+        return self.cwd, dict(self.env), self.sure, self.sure_chain, self.repo_exported
 
     def restore(self, st: tuple):
         self.cwd, self.env, self.sure, self.sure_chain = st[0], dict(st[1]), st[2], st[3]
+        self.repo_exported = st[4]
 
     def backtick(self):
         m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(self.s, self.i)
@@ -351,7 +373,7 @@ class Shell:
                 continue  # 閉じる行がない：残りも動くかもしれないので、コマンドとして読む
             self.i = k
             if holder.get("shell"):
-                self.nested("\n".join(body))
+                self.nested("\n".join(body), shell=holder["shell"])
             elif not quoted:
                 Shell("\n".join(body), self.cwd, self).quoted_text(None)
 
@@ -546,13 +568,9 @@ class Shell:
                 self.assign(name, env[name])
             return
         raw = [w for w, _ in words]
-        env_dirs = []
-        texts = unwrap(list(raw), env, env_dirs)
-        c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
-        c.env_dirs = env_dirs
+        c = Cmd(raw, env, self.cwd, self.is_sure(), self.loop > 0, self.repo_exported or "GH_REPO" in names)
+        texts = c.words
         c.there = self.exists(self.cwd)
-        c.wrapped = len(texts) != len(raw)
-        c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
         if texts[0] in self.root.funcs and texts[0] not in self.calls:
             self.root.called.add(texts[0])
             f = Shell(self.root.funcs[texts[0]], self.cwd, self)
@@ -593,12 +611,12 @@ class Shell:
                 i += 2 if short[-1:] in ("o", "O") else 1  # -euo pipefail の pipefail
             if code:
                 if i < len(args):
-                    self.nested(args[i], args[i + 2:])
+                    self.nested(args[i], args[i + 2:], shell=c)
                 return
             # スクリプトのファイルがなければ、標準入力（heredoc・<<<・パイプ）を動かす
-            holder["shell"] = stdin or i >= len(args)
+            holder["shell"] = c if stdin or i >= len(args) else None
             if holder["shell"] and "here" in holder:
-                self.nested(holder["here"])
+                self.nested(holder["here"], shell=c)
             elif holder["shell"] and self.link in ("|", "|&"):
                 r.opaque = True
         elif c.name == "find":
@@ -630,9 +648,14 @@ class Shell:
                 m = ASSIGN.fullmatch(a)
                 if m:
                     self.assign(m.group(1), m.group(3))
+                if (m[1] if m else a) == "GH_REPO":
+                    self.repo_exported = (c.name == "export" and "-n" not in args and not self.block
+                                          and self.link not in ("&&", "||") and not (m and m[2]))
         elif c.name == "unset":
             for a in positional(args):
                 self.env[a] = "$" + a
+                if a == "GH_REPO":
+                    self.repo_exported = False
         elif c.name == "read":
             for a in positional(args, "adnNptu"):
                 self.env[a] = "$" + a
@@ -957,14 +980,38 @@ SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles
                "（入れる前に skillspector scan --no-llm で調べる）")
 
 
-def other_pr_repo(top: str, target: str) -> bool:
+def other_pr_repo(directory: str, target: str) -> bool:
+    """すべての remote の URL が読め、宛先がどれとも違うときだけ通す。"""
     name = r"[\w.-]+/[\w.-]+"
     dest = re.fullmatch(rf"(?:github\.com/)?({name})", target, re.I)
     if not dest:
         return False
-    origin = git_out(top, "remote", "get-url", "origin") or ""
-    source = re.fullmatch(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)({name})/?", origin, re.I)
-    return bool(source and source[1].lower().removesuffix(".git") != dest[1].lower())
+    remotes = git_out(directory, "remote")
+    if not remotes:
+        return False
+    repo = dest[1].lower().removesuffix(".git")
+    for remote in remotes.splitlines():
+        for flags in ((), ("--push",)):
+            urls = git_out(directory, "remote", "get-url", "--all", *flags, "--", remote)
+            if not urls:
+                return False
+            for url in urls.splitlines():
+                source = re.fullmatch(rf"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)({name})/?", url, re.I)
+                if not source or source[1].lower().removesuffix(".git") == repo:
+                    return False
+    return True
+
+
+def pr_target(c: Cmd, args: list[tuple[str, str]]) -> str:
+    # PR の URL、明示したリポジトリ、環境変数の順に見る。
+    for key, value in args:
+        if not key and "://" in value:
+            url = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+/?", value, re.I)
+            return url[1] if url else ""
+    for key, value in reversed(args):
+        if key in ("-R", "--repo"):
+            return value
+    return c.env.get("GH_REPO", os.environ.get("GH_REPO", "")) if c.repo_exported else ""
 
 
 def pr_arguments(c: Cmd, action: str):
@@ -1036,17 +1083,15 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
             continue
         args = list(pr_arguments(c, pick[1]))
         options = dict(args)
-        pos = [value for key, value in args if not key][2:]
-        repo = next((value for key, value in reversed(args) if key in ("-R", "--repo")), c.env.get("GH_REPO", ""))
-        if pos and "://" in pos[0]:
-            url = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+/?", pos[0], re.I)
-            repo = url[1] if url else ""
         if options.get("--help") == "true" or (
                 pick[1] == "ready" and options.get("--undo") == "true"):
             continue
+        # create は送り先を変えても手元の変更が PR になる。
+        repo = pr_target(c, args) if pick[1] in ("ready", "merge") else ""
         for directory in review_roots(c, cwd):
-            if not other_pr_repo(directory, repo):
-                markers.update(review_markers(directory))
+            found = list(review_markers(directory))
+            if found and not other_pr_repo(directory, repo):
+                markers.update(found)
     if markers:
         return ("\n".join(sorted(markers)) + "\n後回しのレビューがあるあいだは、このリポジトリの PR の作成・ready・マージは止まる。"
                 "印のレビューを済ませ、その件を消してから打ち直す。")
