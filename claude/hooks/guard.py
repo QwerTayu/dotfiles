@@ -2273,7 +2273,7 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
 
 
 # 構文を読み取れないとき（引用符が閉じていないなど）と、guard.py が落ちたときに、外へ出すコマンドらしいかを文字だけで見る
-LOOSE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b|\bgh\b[^;&|\n]*\b(?:pr|issue)\b[^;&|\n]*\b(?:create|new|merge|comment|review|close)\b")
+LOOSE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b|\bgh\b[^;&|\n]*\b(?:pr|issue)\b[^;&|\n]*\b(?:create|new|ready|merge|comment|review|close)\b")
 
 
 LOOSE_API = re.compile(r"\bgh\b[^;&|\n]*\bapi\b[^;&|\n]*")
@@ -2305,7 +2305,7 @@ def explain_opaque(cmd: str, cwd: str) -> str | None:
     if not sh or not sh.opaque:
         return None
     push = re.search(r"\bgit\b", cmd) and re.search(r"(?<!stash )\bpush\b", cmd)
-    gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|merge|comment|review|close)\b", cmd)
+    gh = re.search(r"\bgh\b", cmd) and re.search(r"\b(?:pr|issue)\b", cmd) and re.search(r"\b(?:create|new|ready|merge|comment|review|close)\b", cmd)
     if not push and not gh and not looks_api_write(cmd.replace("\\\n", " ")):
         return None
     return "中身を読み取れないコマンド（変数・パイプ・heredoc で渡すもの）があり、push か gh の書き込みが入っているらしい。コマンドを見て判断する"

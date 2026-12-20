@@ -861,6 +861,14 @@ class ReviewPending(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)))
 
+    def test_loose_ready(self):
+        for cmd, kind in (("gh pr ready 12\necho 'a", "unreadable"), ("echo 'gh pr ready 12' | bash", "opaque")):
+            with self.subTest(cmd=cmd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "PR を ready にする"},
+                                      "cwd": str(self.repo)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("ask", kind))
+
     def test_disable_auto(self):
         for args in ("merge --disable-auto", "merge 31 --disable-auto=true"):
             with self.subTest(args=args):
