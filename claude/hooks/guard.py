@@ -997,6 +997,26 @@ def review_roots(c: Cmd, cwd: str):
             yield top
 
 
+def review_marker(top: str, ref: str | None) -> str | None:
+    paths = [top]
+    if ref is not None:
+        listing = git_out(top, "worktree", "list", "--porcelain", "-z")
+        if listing:
+            paths = []
+            # 番号・URL・未展開の変数は、手元だけではブランチを特定できない。
+            unknown = not ref or ref.lstrip("#").isdigit() or "://" in ref or "$" in ref
+            branch = ref.split(":")[-1].removeprefix("refs/heads/")
+            for record in listing.split("\0\0"):
+                fields = record.split("\0")
+                if unknown or f"branch refs/heads/{branch}" in fields:
+                    paths.append(fields[0].removeprefix("worktree "))
+    for path in paths:
+        marker = os.path.join(path, "REVIEW-PENDING.md")
+        if os.path.isfile(marker):
+            return marker
+    return None
+
+
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     for c in commands(cmd, cwd, "gh"):
         pick, _, _ = gh_parts(c)
@@ -1012,10 +1032,14 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
         if options.get("--help") == "true" or "-h" in options or (
                 pick[1] == "ready" and options.get("--undo") == "true"):
             continue
+        ref = options.get("--head", options.get("-H")) if pick[1] in ("create", "new") else next(iter(pos), None)
         for top in review_roots(c, cwd):
-            if other_pr_repo(top, repo) or not os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
+            if other_pr_repo(top, repo):
                 continue
-            return (f"{top}/REVIEW-PENDING.md があるので、レビューが終わっていません。"
+            marker = review_marker(top, ref)
+            if not marker:
+                continue
+            return (f"{marker} があるので、レビューが終わっていません。"
                     "ファイルを読んで何を待っているかを確認し、レビューを済ませてください。"
                     "終わったらこのファイルを消してから打ち直してください。")
     return None

@@ -878,6 +878,22 @@ class ReviewPending(unittest.TestCase):
             self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
         self.assertIsNotNone(guard.check_review_pending("cd repo/missing && gh pr merge", self.outside))
 
+    def test_linked_worktree(self):
+        import subprocess
+        linked = Path(self.outside) / "linked tree"
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=test", "-c", "user.email=test@example.org",
+                        "commit", "--allow-empty", "--no-gpg-sign", "-qm", "init"], check=True)
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "pending", linked], check=True)
+        self.marker.unlink()
+        marker = linked.resolve() / self.marker.name
+        marker.touch()
+        for args in ("merge 31", "ready pending", "merge https://github.com/me/repo/pull/31",
+                     "create --head pending", "new -Hpending", "merge -s 31"):
+            result = guard.check_review_pending("gh pr " + args, str(self.repo))
+            self.assertIn(str(marker), result or "", args)
+        for args in ("create", "merge other", "create --head other", "merge", "create --title pending"):
+            self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
