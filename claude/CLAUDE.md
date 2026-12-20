@@ -59,11 +59,11 @@
 - ブランチを切る作業（新しく作るもの・機能の追加）は Codex に頼む。main に直接コミットしてよい程度の小さい直し（設定の値・文書・Brewfile など）は、頼む手間の方が大きいので Claude が直す。
 - Codex の報告は、そのまま信じない。テストと確かめのコマンドは Claude が打ち直す。差分を読むのはレビュー役に任せる。
 - Codex は `codex --no-daemon -s workspace-write -a never` で worktree の中で起こし、承認の画面で止まらないようにする。終わりは `hc wait` で待つ（2026-12-17 に、止まった知らせを見落とした）。この sandbox からはコミットと `hc send` ができないので、頼む文に「コミットせず、分け方を書く」と入れ、Claude が確かめてコミットする（`Assisted-by: Codex CLI` を付ける）。Codex は頼まれた作業では `logs/` を書かず、報告に「決めたこと・分かったこと・残ったこと」を書く（`codex/AGENTS.md`）。Claude はそれを、行の頭に `（codex）` を付けて作業ログに写す。
-- Codex の使用量の上限で、実装する側を切り替える。使った割合は、いちばん新しい会話の記録（`ls -t ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1`）の最後の `rate_limits` で見る。`primary` が 5 時間の枠、`secondary` が週の枠で、`used_percent` が使った割合、`resets_at` が戻る時刻（UNIX 時刻）。
+- Codex の使用量の上限で、実装する側を切り替える。使った割合は `python3 -I ~/.claude/skills/review-subagent/scripts/codex-usage.py` で見る（`primary` が 5 時間の枠、`secondary` が週の枠。枠ごとに使った割合と戻る時刻が出る）。記録の最後の `rate_limits` をそのまま読まない。上限に達した直後の行は `limit_id` が `premium` で値が null になり、戻る時刻を過ぎた古い値も残っている（2026-12-21）。
   - 5 時間の枠が 85% を超えたら: 枠がすぐ戻るなら待つ。戻るまで時間がかかるなら、agy に続きを頼む。
   - 週の枠が 85% を超えたら: 週の枠が戻るまで、Claude（サブエージェント）で実装する。
 - 実装したモデルは、自分の書いたコミットの主なレビュー役にしない（どのコミットを誰が書いたかは、`Assisted-by` の行で分かる）。途中で実装する側が替わったときは、Codex の枠が戻るのを待ち、3 人それぞれに、自分の書いていないコミットを重点的に見てもらう。待てないときは、空いた分を Claude のサブエージェントで埋め、そのことを結果に書く。
-- レビューを後回しにするときは、worktree の一番上に `REVIEW-PENDING.md`（何を・誰が書いたか・Codex の枠が戻る時刻・頼むレビュー役）を書き、戻る時刻に CronCreate で 1 回だけの予約を入れる。会話が要約されたりセッションが終わったりしても、ファイルは残る。レビューが終わったら消す。`guard.py` の `check_review_pending` が、このファイルがある worktree からの PR の作成・ready・マージを止める。
+- レビューを後回しにするときは、worktree の一番上に `REVIEW-PENDING.md`（何を・誰が書いたか・Codex の枠が戻る時刻・頼むレビュー役）を書き、戻る時刻に CronCreate で 1 回だけの予約を入れる。会話が要約されたりセッションが終わったりしても、ファイルは残る。レビューが終わったら消す。同じリポジトリのどこかにこのファイルがあるあいだ、`guard.py` の `check_review_pending` が、そのリポジトリの PR の作成・ready・マージを全部止める。書き方は skill `review-subagent` の「後回しにする」にある（Git に無視させる、件ごとに節を分ける）。
 - 2027-01-02 までは試しの期間とする。Codex に頼んだ実装の結果を、task-management-data の `knowledge/codex-evaluation.md` に 1 件 1 行で書く。
 
 # cctag
