@@ -849,6 +849,9 @@ class ReviewPending(unittest.TestCase):
         self.marker = self.repo / "REVIEW-PENDING.md"
         self.marker.touch()
 
+    def test_new(self):
+        self.assertIsNotNone(guard.check_review_pending("gh pr new", str(self.repo)))
+
     def test_pending(self):
         for cmd in ("gh pr create", "gh pr ready 12", "gh pr merge 12"):
             result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})

@@ -952,7 +952,7 @@ SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     for c in commands(cmd, cwd, "gh"):
         pick, _, repo = gh_parts(c)
-        if repo or pick not in (["pr", "create"], ["pr", "ready"], ["pr", "merge"]):
+        if repo or pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
             continue
         top = git_out(c.cwd, "rev-parse", "--show-toplevel")
         if top and os.path.isfile(os.path.join(top, "REVIEW-PENDING.md")):
