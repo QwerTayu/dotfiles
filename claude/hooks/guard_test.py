@@ -861,6 +861,14 @@ class ReviewPending(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)))
 
+    def test_disable_auto(self):
+        for args in ("merge --disable-auto", "merge 31 --disable-auto=true"):
+            with self.subTest(args=args):
+                self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)))
+        for args in ("merge --disable-auto=false", "merge --disable-auto --disable-auto=false",
+                     "merge -A --disable-auto", "merge --auto", "ready --disable-auto"):
+            self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+
     def test_option_values(self):
         for args in ("merge -A me@example.org", "merge -s -A x 31", "merge -Ajohn@x",
                      "merge -A --help", "create --attach --help"):

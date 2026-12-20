@@ -1083,8 +1083,9 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
             continue
         args = list(pr_arguments(c, pick[1]))
         options = dict(args)
-        if options.get("--help") == "true" or (
-                pick[1] == "ready" and options.get("--undo") == "true"):
+        if (options.get("--help") == "true"
+                or pick[1] == "ready" and options.get("--undo") == "true"
+                or pick[1] == "merge" and options.get("--disable-auto") == "true"):
             continue
         # create は送り先を変えても手元の変更が PR になる。
         repo = pr_target(c, args) if pick[1] in ("ready", "merge") else ""
