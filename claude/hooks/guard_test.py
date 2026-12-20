@@ -853,10 +853,40 @@ class ReviewPending(unittest.TestCase):
         self.assertIsNotNone(guard.check_review_pending("gh pr new", str(self.repo)))
 
     def test_help_undo(self):
-        for args in ("ready --undo", "create --help", "new -h", "merge -h", "ready --help"):
+        for args in ("ready --undo", "create --help", "new -h", "merge -h", "ready --help",
+                     "ready --undo=true", "merge -h=true", "create --help=true"):
             self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
-        for args in ("ready --undo=false", "create --title --help"):
-            self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+        for args in ("ready --undo=false", "create --title --help", "create -h=false",
+                     "ready -h=false 31", "merge -h=false 31", "merge --help=false", "new -h --help=false"):
+            with self.subTest(args=args):
+                self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)))
+
+    def test_option_values(self):
+        for args in ("merge -A me@example.org", "merge -s -A x 31", "merge -Ajohn@x",
+                     "merge -A --help", "create --attach --help"):
+            with self.subTest(args=args):
+                self.assertIsNotNone(guard.check_review_pending("gh pr " + args, str(self.repo)))
+
+    def test_env_chdir(self):
+        for cmd in (f"env -C {self.repo} gh pr create", f"env --chdir={self.repo} gh pr create",
+                    "env --chdir repo gh pr create", "env -Crepo gh pr create",
+                    "cd repo/sub && env -C .. gh pr create"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(guard.check_review_pending(cmd, self.outside))
+
+    def check_from_unrelated_repo(self, cmd):
+        import subprocess
+        clean = Path(self.outside) / "clean"
+        subprocess.run(["git", "init", "-q", clean], check=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
+        self.assertIsNone(guard.check_review_pending(cmd, str(clean)))
+
+    def test_empty_worktree_record(self):
+        self.check_from_unrelated_repo("gh pr merge 31")
+
+    def test_popd(self):
+        self.check_from_unrelated_repo("pushd /tmp && popd && gh pr merge")
 
     def test_repo_target(self):
         import subprocess
@@ -878,7 +908,7 @@ class ReviewPending(unittest.TestCase):
             self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
         self.assertIsNotNone(guard.check_review_pending("cd repo/missing && gh pr merge", self.outside))
 
-    def test_linked_worktree(self):
+    def linked_marker(self):
         import subprocess
         linked = Path(self.outside) / "linked tree"
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=test", "-c", "user.email=test@example.org",
@@ -887,12 +917,35 @@ class ReviewPending(unittest.TestCase):
         self.marker.unlink()
         marker = linked.resolve() / self.marker.name
         marker.touch()
+        return marker
+
+    def test_linked_worktree(self):
+        marker = self.linked_marker()
         for args in ("merge 31", "ready pending", "merge https://github.com/me/repo/pull/31",
-                     "create --head pending", "new -Hpending", "merge -s 31"):
-            result = guard.check_review_pending("gh pr " + args, str(self.repo))
-            self.assertIn(str(marker), result or "", args)
-        for args in ("create", "merge other", "create --head other", "merge", "create --title pending"):
-            self.assertIsNone(guard.check_review_pending("gh pr " + args, str(self.repo)), args)
+                     "create --head pending", "new -Hpending", "merge -s 31", "create", "merge other",
+                     "create --head other", "merge", "create --title pending", "create --head other -H pending"):
+            with self.subTest(args=args):
+                result = guard.check_review_pending("gh pr " + args, str(self.repo))
+                self.assertIn(str(marker), result or "")
+
+    def test_all_markers(self):
+        marker = self.linked_marker()
+        self.marker.touch()
+        result = guard.check_review_pending("cd sub && gh pr create", str(self.repo))
+        for path in (self.marker.resolve(), marker):
+            self.assertEqual((result or "").count(str(path)), 1)
+
+    def test_xargs(self):
+        marker = self.linked_marker()
+        for cmd in ("echo 31 | xargs gh pr merge", "echo 31 | xargs -I{} gh pr merge {}",
+                    "echo pending | xargs -I{} gh pr create --head {}"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(str(marker), guard.check_review_pending(cmd, str(self.repo)) or "")
+
+    def test_cd_substitution(self):
+        marker = self.linked_marker()
+        cmd = 'cd "$(git worktree list | grep pending | cut -d" " -f1)" && gh pr create'
+        self.assertIn(str(marker), guard.check_review_pending(cmd, str(self.repo)) or "")
 
     def test_global_ignore(self):
         import subprocess
@@ -910,7 +963,7 @@ class ReviewPending(unittest.TestCase):
 
     def test_cd(self):
         self.assertIsNotNone(guard.check_review_pending("cd repo/sub && gh pr create", self.outside))
-        self.assertIsNone(guard.check_review_pending("cd .. && gh pr create", str(self.repo)))
+        self.assertIsNotNone(guard.check_review_pending("cd .. && gh pr create", str(self.repo)))
 
     def test_clear(self):
         self.marker.unlink()

@@ -46,6 +46,7 @@ class Cmd:
         self.words, self.env, self.cwd, self.sure, self.loop = words, env, cwd, sure, loop
         self.name = os.path.basename(words[0])
         self.xargs = False  # xargs から動く：引数は標準入力から来る
+        self.env_dirs: list[str] = []  # env -C の移動先。シェル自体の cwd は変わらない
         self.wrapped = False  # timeout・nohup などの前置きが付いている
         self.there = False  # cwd が今あるか、同じコマンドの中で作る
 
@@ -60,7 +61,7 @@ def arith_end(s: str, k: int) -> int | None:
     return None
 
 
-def unwrap(words: list[str], env: dict) -> list[str]:
+def unwrap(words: list[str], env: dict, env_dirs: list[str]) -> list[str]:
     """timeout 60 git push や env A=1 git push の、前置きを外す。"""
     while words:
         name, i = os.path.basename(words[0]), 1
@@ -85,6 +86,11 @@ def unwrap(words: list[str], env: dict) -> list[str]:
             if name == "env" and w == "-S" and i < len(words):
                 words = words[:i] + words[i].split() + words[i + 1:]
                 break
+            if name == "env":
+                if w in ("-C", "--chdir") and i < len(words):
+                    env_dirs.append(words[i])
+                elif w.startswith(("-C", "--chdir=")):
+                    env_dirs.append(w[2:] if w.startswith("-C") else w.split("=", 1)[1])
             if w in WRAPPER_LONG or (len(w) == 2 and w[1] in WRAPPERS[name]):
                 i += 1
         if name in ("timeout", "gtimeout", "script"):
@@ -540,8 +546,10 @@ class Shell:
                 self.assign(name, env[name])
             return
         raw = [w for w, _ in words]
-        texts = unwrap(list(raw), env)
+        env_dirs = []
+        texts = unwrap(list(raw), env, env_dirs)
         c = Cmd(texts, env, self.cwd, self.is_sure(), self.loop > 0)
+        c.env_dirs = env_dirs
         c.there = self.exists(self.cwd)
         c.wrapped = len(texts) != len(raw)
         c.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(texts)])
@@ -962,7 +970,7 @@ def other_pr_repo(top: str, target: str) -> bool:
 def pr_arguments(c: Cmd, action: str):
     """値を取るオプションは次の語が - で始まっても値として消費する。"""
     values = ("--repo", "--head", "--base", "--title", "--body", "--body-file", "--template",
-              "--assignee", "--label", "--milestone", "--project", "--reviewer", "--recover",
+              "--assignee", "--label", "--milestone", "--project", "--reviewer", "--recover", "--attach",
               "--author-email", "--subject", "--match-head-commit")
     words = iter(c.words[1:])
     for word in words:
@@ -977,47 +985,51 @@ def pr_arguments(c: Cmd, action: str):
             yield key, value if sep else next(words, "") if key in values else "true"
         else:
             for i, letter in enumerate(word[1:], 2):
-                if letter in ("RtbF" if action == "merge" else "RHBTtbFalmpr"):
+                if letter in GH_VALUES.get(action, "R"):
                     yield "-" + letter, word[i:].removeprefix("=") if word[i:] else next(words, "")
                     break
-                yield "-" + letter, "true"
+                key = "--help" if letter == "h" else "-" + letter
+                if word[i:i + 1] == "=":
+                    yield key, word[i + 1:]
+                    break
+                yield key, "true"
 
 
 def review_roots(c: Cmd, cwd: str):
-    # mkdir で作る予定の場所も、フックが動く時点ではまだない。
-    path = os.path.abspath(c.cwd)
-    while not os.path.isdir(path) and path != os.path.dirname(path):
-        path = os.path.dirname(path)
-    paths = [path]
-    if not c.sure or not os.path.isdir(c.cwd):
-        paths.append(cwd)
-    for directory in dict.fromkeys(paths):
+    # popd 後の $OLDPWD などは、フックのプロセスの位置を基準に解決しない。
+    path = c.cwd if os.path.isabs(c.cwd) else cwd
+    paths = [cwd, path]
+    for directory in c.env_dirs:
+        path = os.path.join(path, directory)
+        paths.append(path)
+    for path in dict.fromkeys(paths):
+        # mkdir で作る予定の場所も、フックが動く時点ではまだない。
+        if not os.path.isabs(path):
+            continue
+        while not os.path.isdir(path) and path != os.path.dirname(path):
+            path = os.path.dirname(path)
+        yield path
+
+
+def review_markers(directory: str):
+    listing = git_out(directory, "worktree", "list", "--porcelain", "-z")
+    if not listing:
+        # 一覧が取れなくても、今の worktree の印は見る。
         top = git_out(directory, "rev-parse", "--show-toplevel")
-        if top:
-            yield top
-
-
-def review_marker(top: str, ref: str | None) -> str | None:
-    paths = [top]
-    if ref is not None:
-        listing = git_out(top, "worktree", "list", "--porcelain", "-z")
-        if listing:
-            paths = []
-            # 番号・URL・未展開の変数は、手元だけではブランチを特定できない。
-            unknown = not ref or ref.lstrip("#").isdigit() or "://" in ref or "$" in ref
-            branch = ref.split(":")[-1].removeprefix("refs/heads/")
-            for record in listing.split("\0\0"):
-                fields = record.split("\0")
-                if unknown or f"branch refs/heads/{branch}" in fields:
-                    paths.append(fields[0].removeprefix("worktree "))
-    for path in paths:
+        if not top:
+            return
+        listing = "worktree " + top
+    for record in listing.split("\0\0"):
+        path = record.partition("\0")[0].removeprefix("worktree ")
+        if not os.path.isabs(path):  # 末尾の空レコードも除く
+            continue
         marker = os.path.join(path, "REVIEW-PENDING.md")
         if os.path.isfile(marker):
-            return marker
-    return None
+            yield marker
 
 
 def check_review_pending(cmd: str, cwd: str) -> str | None:
+    markers = set()
     for c in commands(cmd, cwd, "gh"):
         pick, _, _ = gh_parts(c)
         if pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
@@ -1029,19 +1041,15 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
         if pos and "://" in pos[0]:
             url = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+/?", pos[0], re.I)
             repo = url[1] if url else ""
-        if options.get("--help") == "true" or "-h" in options or (
+        if options.get("--help") == "true" or (
                 pick[1] == "ready" and options.get("--undo") == "true"):
             continue
-        ref = options.get("--head", options.get("-H")) if pick[1] in ("create", "new") else next(iter(pos), None)
-        for top in review_roots(c, cwd):
-            if other_pr_repo(top, repo):
-                continue
-            marker = review_marker(top, ref)
-            if not marker:
-                continue
-            return (f"{marker} があるので、レビューが終わっていません。"
-                    "ファイルを読んで何を待っているかを確認し、レビューを済ませてください。"
-                    "終わったらこのファイルを消してから打ち直してください。")
+        for directory in review_roots(c, cwd):
+            if not other_pr_repo(directory, repo):
+                markers.update(review_markers(directory))
+    if markers:
+        return ("\n".join(sorted(markers)) + "\n後回しのレビューがあるあいだは、このリポジトリの PR の作成・ready・マージは止まる。"
+                "印のレビューを済ませ、その件を消してから打ち直す。")
     return None
 
 
