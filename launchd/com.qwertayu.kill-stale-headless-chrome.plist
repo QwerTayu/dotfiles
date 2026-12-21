@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  30 分ごとに、親を失って残った一時プロファイルの Chrome（エージェントが画面を撮るために起動した headless Chrome など）のうち、
+  起動から 1 時間以上たったものを止める（chrome/kill-stale-headless.py）。
+  setup.sh が ~/Library/LaunchAgents/ にコピーして launchd に登録する。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.qwertayu.kill-stale-headless-chrome</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- plist では ~ や $HOME が使えないので、sh に展開させる -->
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <!-- python3（uv）とスクリプトがまだないとき（新しい Mac で setup.sh の途中など）は何もしない -->
+    <string>py="$HOME/.local/bin/python3"; bin="$HOME/.local/bin/kill-stale-headless-chrome"; [ -x "$py" ] &amp;&amp; [ -f "$bin" ] || exit 0; mkdir -p "$HOME/Library/Logs"; exec "$py" -I "$bin" --apply &gt;&gt; "$HOME/Library/Logs/kill-stale-headless-chrome.log" 2&gt;&amp;1</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>1800</integer>
+</dict>
+</plist>
