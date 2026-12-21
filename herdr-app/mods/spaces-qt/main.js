@@ -71,14 +71,17 @@ const QT_HEADING_COLOR = "#0078d4";
 const QT_HEADING_AVATAR = "\u{1F4C2}";
 const QT_REPO_COLOR = "#3c3c3c";
 const QT_REPO_PREFIX = "\u251c\u2500 ";
-function qtColor(name) {
-  return name.startsWith(QT_REPO_PREFIX) ? QT_REPO_COLOR : QT_HEADING_COLOR;
+// git が答えられず、前の答えもない space（lost。フォルダが消えた worktree など）は、見出しかどうか分からない。
+// グループを切らず、上のグループの中の space として描く。
+const qtInGroup = (name, lost) => lost || name.startsWith(QT_REPO_PREFIX);
+function qtColor(name, lost) {
+  return qtInGroup(name, lost) ? QT_REPO_COLOR : QT_HEADING_COLOR;
 }
-const qtMember = (r) => !r.tree && r.w.name.startsWith(QT_REPO_PREFIX);
-const qtHeading = (r) => !r.tree && !r.w.name.startsWith(QT_REPO_PREFIX);
-function spaceAvatar(name) {
-  if (!name.startsWith(QT_REPO_PREFIX)) return QT_HEADING_AVATAR;
-  name = name.slice(QT_REPO_PREFIX.length);
+const qtMember = (r) => !r.tree && qtInGroup(r.w.name, r.lost);
+const qtHeading = (r) => !r.tree && !qtInGroup(r.w.name, r.lost);
+function spaceAvatar(name, lost) {
+  if (!qtInGroup(name, lost)) return QT_HEADING_AVATAR;
+  if (name.startsWith(QT_REPO_PREFIX)) name = name.slice(QT_REPO_PREFIX.length);
   return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
 }
 
@@ -96,6 +99,7 @@ export default class Spaces extends View {
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
+    this.lost = new Set(); // spaces-qt: unsure where()s that never had an answer (drawn inside the group above)
     this.pending = new Set(); // where()s to look at next
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
@@ -145,6 +149,7 @@ export default class Spaces extends View {
       delete this.git[k];
       delete this.checked[k];
       this.unsure.delete(k);
+      this.lost.delete(k);
     }
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
@@ -272,8 +277,12 @@ export default class Spaces extends View {
         // Only git's own "no" is remembered as no repo; anything else is asked again.
         if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
           this.unsure.add(key);
+          if (!(key in this.git)) this.lost.add(key);
           this.git[key] ??= null;
-        } else this.git[key] = null;
+        } else {
+          this.git[key] = null;
+          this.lost.delete(key);
+        }
         return;
       }
       // The repo's own .git folder names it; a worktree's top differs from it.
@@ -286,9 +295,11 @@ export default class Spaces extends View {
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
       const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
       this.git[key] = info;
+      this.lost.delete(key);
       if (!on) this.watch(repo, cx);
     } catch {
       // Couldn't ask (the machine is away): keep what it showed, look again later.
+      if (!(key in this.git)) this.lost.add(key);
       this.git[key] ??= null;
       this.unsure.add(key);
     }
@@ -331,7 +342,7 @@ export default class Spaces extends View {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, lost: this.lost.has(where(w, ps)) }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
@@ -546,11 +557,11 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree, group }, t) {
+  row({ w, i, g, tree, group, lost }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
-    const color = qtColor(w.name) ?? colors[w.id] ?? "ansi6";
+    const color = qtColor(w.name, lost) ?? colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     return v_flex()
       .relative()
@@ -588,7 +599,7 @@ export default class Spaces extends View {
         if (from !== null && over === w.id && from !== w.id) {
           const index = spaces().findIndex(s => s.id === w.id);
           const source = spaces().find((s) => s.id === from);
-          if (source && !source.name.startsWith(QT_REPO_PREFIX) && this.lastRows?.some((r) => r.w.id === from && !r.tree)) {
+          if (source && this.lastRows?.some((r) => r.w.id === from && qtHeading(r))) {
             this.moveGroup(from, w.id);
           } else if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) run("space.select", { id: w.id });
@@ -600,7 +611,7 @@ export default class Spaces extends View {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
+          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name, lost))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
           .when(Boolean(group?.folded), el => el.child(div().flex_none().ml(-5).text_color(t.muted).child(`(${group.count})`)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
