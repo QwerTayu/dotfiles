@@ -342,7 +342,10 @@ export default class Spaces extends View {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, lost: this.lost.has(where(w, ps)) }));
+    // spaces-qt: git がそのマシンのどこにも答えていない（マシンが離れている、git がない）なら、名前で分けたままにする。
+    const answered = new Set(Object.keys(this.git).filter((k) => !this.lost.has(k)).map((k) => JSON.parse(k)[0]));
+    const lost = (k) => this.lost.has(k) && answered.has(JSON.parse(k)[0]);
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, lost: lost(where(w, ps)) }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
