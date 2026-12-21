@@ -5,6 +5,8 @@ brew "bash"
 brew "bash-completion@2"
 # Incredibly fast JavaScript runtime, bundler, test runner, and package manager
 brew "bun"
+# Container Signing
+brew "cosign"
 # Command-line tool for getting & setting the default browser
 brew "defaultbrowser"
 # Port of OpenAI's Whisper model in C/C++
