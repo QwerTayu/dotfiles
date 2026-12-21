@@ -1125,6 +1125,33 @@ class ReviewPending(unittest.TestCase):
         cmd = 'cd "$(git worktree list | grep pending | cut -d" " -f1)" && gh pr create'
         self.assertIn(str(marker), guard.check_review_pending(cmd, str(self.repo)) or "")
 
+    def test_worktree_remove(self):
+        marker = self.linked_marker()
+        for cmd in (f'git worktree remove "{marker.parent}"', 'git worktree remove -f -f "../linked tree"',
+                    'cd sub && git worktree remove --force "../../linked tree"',
+                    'git -C sub -C .. worktree remove --force --force "../linked tree"',
+                    'git -C .. worktree remove -- "linked tree"', 'env -C .. git worktree remove -ff "linked tree"'):
+            with self.subTest(cmd=cmd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+                self.assertIn(str(marker), result[1])
+        for cmd in ("git worktree list", "git worktree remove sub", 'git worktree lock "../linked tree"'):
+            self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)}), cmd)
+        marker.unlink()
+        self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": 'git worktree remove "../linked tree"'},
+                                       "cwd": str(self.repo)}))
+
+    def test_worktree_remove_unknown(self):
+        marker = self.linked_marker(self.root / "repo/pending")
+        cmd = 'git worktree remove --force "$TREE"'
+        data = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)}
+        result = guard.judge(data)
+        self.assertIsNotNone(result)
+        self.assertIn(str(marker), result[1])
+        marker.unlink()
+        self.assertIsNone(guard.judge(data))
+
     def test_global_ignore(self):
         import subprocess
         root = Path(__file__).resolve().parents[2]

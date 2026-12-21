@@ -762,9 +762,9 @@ def clone_dest(pos: list[str]) -> str:
     return pos[1] if len(pos) > 1 else re.sub(r"\.git$", "", os.path.basename(pos[0].rstrip("/")))
 
 
-def git_parts(c: Cmd) -> tuple[str, str, list[str], list[str]]:
+def git_parts(c: Cmd, start: str | None = None) -> tuple[str, str, list[str], list[str]]:
     """git のコマンドの (フォルダ, サブコマンド, 引数, git 自体のオプション)。"""
-    path, opts, w, i = c.cwd, [], c.words, 1
+    path, opts, w, i = start or c.cwd, [], c.words, 1
     while i < len(w) and w[i].startswith("-"):
         opts.append(w[i])
         if w[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"):
@@ -1194,6 +1194,27 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
                 markers.add(marker)
     if markers:
         return ("\n".join(sorted(markers)) + "\n後回しのレビューがあるあいだは、このリポジトリの PR の作成・ready・マージは止まる。"
+                "印のレビューを済ませ、その件を消してから打ち直す。")
+    return None
+
+
+def check_worktree_remove(cmd: str, cwd: str) -> str | None:
+    """印は Git が無視するため、--force がなくても worktree と一緒に消えてしまう。"""
+    markers = set()
+    for c in commands(cmd, cwd, "git"):
+        base, sub, args, _ = git_parts(c, os.path.join(c.cwd, *c.env_dirs))
+        if sub != "worktree" or args[:1] != ["remove"]:
+            continue
+        for name in positional(args[1:]):
+            path = os.path.join(base, name)
+            if "$" in path or not os.path.isabs(path) or (not os.path.isabs(name) and not git_sure(c)):
+                markers.update(herdr_markers())
+            else:
+                marker = os.path.join(os.path.realpath(path), REVIEW_MARKER)
+                if os.path.isfile(marker):
+                    markers.add(marker)
+    if markers:
+        return ("\n".join(sorted(markers)) + "\n後回しのレビューの印がある worktree は消さない。"
                 "印のレビューを済ませ、その件を消してから打ち直す。")
     return None
 
@@ -2482,6 +2503,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
             return "deny", r, "secret"
         for kind, r in (("herdr", check_herdr(cmd)), ("gws", check_gws(cmd, cwd)), ("branch", check_branch(cmd, cwd)),
                         ("review-pending", check_review_pending(cmd, cwd)),
+                        ("worktree-remove", check_worktree_remove(cmd, cwd)),
                         ("skill", check_gh_skill(cmd, cwd) or check_npx_skills(cmd, cwd))):
             if r:
                 return "deny", r, kind
