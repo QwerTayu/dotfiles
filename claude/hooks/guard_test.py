@@ -1041,6 +1041,62 @@ class ReviewPending(unittest.TestCase):
         self.assertIsNone(guard.check_review_pending("gh pr merge -R other/repo", str(self.repo)))
         self.assertIsNotNone(guard.check_review_pending("gh pr new -R other/repo", str(self.repo)))
 
+    def test_api_rest(self):
+        self.remote()
+        pulls = "repos/{owner}/{repo}/pulls"
+        for flags in ("-X POST", "--method POST", "-f title=t", "-F head=x", "--field base=main",
+                      "--raw-field=title=t", "--input -"):
+            cmd = f"gh api {flags} /{pulls}"
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)))
+        for cmd in (f"cd repo && gh api -XPUT {pulls}/31/merge", f"env -C repo gh api {pulls} -f title=t"):
+            self.assertIsNotNone(guard.check_review_pending(cmd, self.outside), cmd)
+        for args in (pulls, f"-X GET {pulls} -f state=open", f"-X POST {pulls}/31/merge",
+                     f"-X PUT {pulls}/31", f"{pulls}/31/reviews -f body=x", "-X POST repos/other/repo/pulls",
+                     "-X PUT repos/other/repo/pulls/31/merge"):
+            self.assertIsNone(guard.check_review_pending("gh api " + args, str(self.repo)), args)
+        self.assertIsNotNone(guard.check_review_pending("gh api -X POST repos/me/repo/pulls", str(self.repo)))
+
+    def test_api_herdr(self):
+        self.remote()
+        marker = self.linked_marker(self.root / "repo/pending")
+        for args in ("repos/me/repo/pulls -f title=t", "--method=PUT /repos/Me/Repo/pulls/31/merge",
+                     "-X PUT repos/me/repo/pulls/$N/merge", "graphql -f query='mutation { mergePullRequest }'"):
+            with self.subTest(args=args):
+                self.assertIn(str(marker), guard.check_review_pending("gh api " + args, self.outside) or "")
+        for args in ("-X POST repos/other/repo/pulls", "-X PUT repos/other/repo/pulls/31/merge",
+                     "-X POST repos/{owner}/{repo}/pulls", "repos/me/repo/pulls"):
+            self.assertIsNone(guard.check_review_pending("gh api " + args, self.outside), args)
+
+    def test_api_graphql(self):
+        for action in ("createPullRequest", "mergePullRequest", "markPullRequestReadyForReview", "enablePullRequestAutoMerge"):
+            cmd = f"gh api graphql -f query='mutation {{ {action}(input: {{}}) {{ clientMutationId }} }}'"
+            with self.subTest(action=action):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
+                self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+        for args in ("-X GET -f query=mergePullRequest", "-f query='query { viewer { login } }'",
+                     "-f query='mutation { addComment }'"):
+            self.assertIsNone(guard.check_review_pending("gh api graphql " + args, str(self.repo)), args)
+
+    def test_api_graphql_file(self):
+        query = self.repo / "q.graphql"
+        query.write_text("mutation { markPullRequestReadyForReview }")
+        for args in ("-F query=@q.graphql", "--field query=@missing", "-F query=@-", '-f query="$QUERY"', "--input -"):
+            with self.subTest(args=args):
+                self.assertIsNotNone(guard.check_review_pending("gh api graphql " + args, str(self.repo)))
+        query.write_text("query { viewer { login } }")
+        cmd = "gh api graphql -F query=@q.graphql"
+        self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)))
+        self.assertIsNotNone(guard.check_review_pending("echo x > q.graphql && " + cmd, str(self.repo)))
+        body = self.repo / "request.json"
+        cmd = "env -C repo gh api graphql --input request.json"
+        body.write_text('{"query":"mutation { enablePullRequestAutoMerge }"}')
+        self.assertIsNotNone(guard.check_review_pending(cmd, self.outside))
+        body.write_text('{"query":"query { viewer { login } }"}')
+        self.assertIsNone(guard.check_review_pending(cmd, self.outside))
+        self.marker.unlink()
+        self.assertIsNone(guard.check_review_pending("gh api graphql -F query=@missing", str(self.repo)))
+
     def test_linked_worktree(self):
         marker = self.linked_marker()
         for args in ("merge 31", "ready pending", "merge https://github.com/me/repo/pull/31",

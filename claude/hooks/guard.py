@@ -1103,28 +1103,91 @@ def review_markers(directory: str):
             yield marker
 
 
+PR_MUTATIONS = ("createPullRequest", "mergePullRequest", "markPullRequestReadyForReview", "enablePullRequestAutoMerge")
+
+
+def graphql_review_pending(c: Cmd, written: set[str], fields: dict, file: str | None) -> bool:
+    """PR を進める操作があるか。本文が読めなければ止める側に倒す。"""
+    query = fields.get("query", "")
+    if file or isinstance(query, FromFile):
+        name = file or query
+        # 標準入力や、このコマンドの中で書き換えるファイルは読めない。
+        if name == "-" or "$" in name:
+            return True
+        if not os.path.isabs(name) and not review_cwd_known(c):
+            return True
+        path = os.path.join(c.cwd, *c.env_dirs, name)
+        if "$" in path or os.path.normpath(path) in written or not os.path.isfile(path):
+            return True
+        try:
+            limit = 1024 * 1024  # フックで巨大なファイルを読み切らない
+            with open(path, encoding="utf-8") as f:
+                query = f.read(limit + 1)
+            if len(query) > limit:
+                return True
+            if file:  # --input はリクエスト全体の JSON、-F query=@... はクエリそのもの
+                body = json.loads(query)
+                if not isinstance(body, dict) or not isinstance(body.get("query"), str):
+                    return True
+                query = body["query"]
+        except (OSError, ValueError, RecursionError):
+            return True
+    elif query.lstrip().startswith(("$", "__HEREDOC__")):
+        return True
+    return any(action in query for action in PR_MUTATIONS)
+
+
+def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None] | None:
+    """手元と Herdr 配下で照合する宛先。空文字は全件、None は調べない。"""
+    pick, _, _ = gh_parts(c)
+    if pick[:1] == ["api"]:
+        method, end, fields, file = api_parts(c)
+        if method in ("GET", "HEAD"):
+            return None
+        end = end.partition("?")[0].strip("/").removeprefix("https://api.github.com/")
+        if end == "graphql":
+            return ("", "") if graphql_review_pending(c, written, fields, file) else None
+        if method == "PUT":
+            match = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls/(?:\d+|\$[^/]+|\{\})/merge", end)
+        elif method == "POST":
+            match = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls", end)
+        else:
+            return None
+        if not match:
+            return None
+        target = match[1]
+        if "{owner}" in target or "{repo}" in target:
+            return "", None
+        return target, target
+    if pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
+        return None
+    args = list(pr_arguments(c, pick[1]))
+    options = dict(args)
+    if (options.get("--help") == "true"
+            or pick[1] == "ready" and options.get("--undo") == "true"
+            or pick[1] == "merge" and options.get("--disable-auto") == "true"):
+        return None
+    target = pr_target(c, args)
+    # create は宛先が別でも手元の変更が PR になる。逆に別の場所から --head で作ることもある。
+    local = "" if pick[1] in ("create", "new") else target
+    return local, target or None
+
+
 def check_review_pending(cmd: str, cwd: str) -> str | None:
     markers = set()
+    sh = parse(cmd, cwd)
     for c in commands(cmd, cwd, "gh"):
-        pick, _, _ = gh_parts(c)
-        if pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
+        targets = review_targets(c, sh.written)
+        if targets is None:
             continue
-        args = list(pr_arguments(c, pick[1]))
-        options = dict(args)
-        if (options.get("--help") == "true"
-                or pick[1] == "ready" and options.get("--undo") == "true"
-                or pick[1] == "merge" and options.get("--disable-auto") == "true"):
-            continue
-        target = pr_target(c, args)
-        # create は宛先が別でも手元の変更が PR になる。逆に別の場所から --head で作ることもある。
-        local = "" if pick[1] in ("create", "new") else target
+        local, target = targets
         for directory in review_roots(c, cwd):
             found = list(review_markers(directory))
             if found and not other_pr_repo(directory, local):
                 markers.update(found)
         if not review_cwd_known(c):
             target = local  # 手元のリポジトリも特定できない
-        elif not target:
+        elif target is None:
             continue
         for marker in herdr_markers():
             if marker not in markers and not other_pr_repo(os.path.dirname(marker), target):
