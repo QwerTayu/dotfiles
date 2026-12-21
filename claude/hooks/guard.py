@@ -1042,10 +1042,14 @@ def pr_arguments(c: Cmd, action: str):
                 yield key, "true"
 
 
+def review_cwd_known(c: Cmd) -> bool:
+    return c.sure and os.path.isabs(c.cwd) and "$" not in c.cwd and os.path.isdir(c.cwd)
+
+
 def review_roots(c: Cmd, cwd: str):
     # popd 後の $OLDPWD などは、フックのプロセスの位置を基準に解決しない。
     path = c.cwd if os.path.isabs(c.cwd) else cwd
-    paths = [cwd, path]
+    paths = [path] if review_cwd_known(c) else [cwd, path]
     for directory in c.env_dirs:
         path = os.path.join(path, directory)
         paths.append(path)

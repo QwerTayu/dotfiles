@@ -1027,7 +1027,15 @@ class ReviewPending(unittest.TestCase):
 
     def test_cd(self):
         self.assertIsNotNone(guard.check_review_pending("cd repo/sub && gh pr create", self.outside))
-        self.assertIsNotNone(guard.check_review_pending("cd .. && gh pr create", str(self.repo)))
+        self.assertIsNone(guard.check_review_pending("cd .. && gh pr create", str(self.repo)))
+
+    def test_cd_to_clean_repo(self):
+        import subprocess
+        clean = Path(self.outside) / "clean"
+        subprocess.run(["git", "init", "-q", clean], check=True)
+        for action in ("create", "new", "ready 31", "merge 31"):
+            cmd = f"cd {clean} && gh pr {action}"
+            self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
 
     def test_clear(self):
         self.marker.unlink()
