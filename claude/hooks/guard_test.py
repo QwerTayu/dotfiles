@@ -1226,6 +1226,49 @@ class ReviewPending(unittest.TestCase):
             cmd = f"cd {clean} && gh pr {action}"
             self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
 
+    def test_cd_with_target_checks_hook_cwd(self):
+        import subprocess
+        other = Path(self.outside) / "other"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        subprocess.run(["git", "-C", other, "remote", "add", "origin", "git@github.com:Other/Repo.git"], check=True)
+        # remote がない（宛先と違うと言い切れない）ときも、フックの cwd の印で止める。
+        result = guard.judge({"tool_name": "Bash", "tool_input": {"command": f"cd {other} && gh pr merge 5 -R Me/Repo", "description": "x"},
+                              "cwd": str(self.repo)})
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+        self.assertIn(str(self.marker.resolve()), result[1])
+        self.remote()
+        for cmd in (f"cd {other} && gh pr merge 5 -R Me/Repo",
+                    f"cd {other} && gh pr ready https://github.com/Me/Repo/pull/5",
+                    f"cd {other} && gh pr create -R Me/Repo --head feat",
+                    "cd / && gh pr merge 5 -R Me/Repo",
+                    f"cd {other} && GH_REPO=Me/Repo gh pr merge 5",
+                    f"export GH_REPO=Me/Repo; cd {other} && gh pr ready 5",
+                    f"cd {other} && gh api -X PUT repos/Me/Repo/pulls/5/merge",
+                    f"cd {other} && gh api -X POST repos/Me/Repo/pulls",
+                    f"cd {other} && gh api graphql -f query='mutation {{ mergePullRequest }}'"):
+            with self.subTest(cmd=cmd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": str(self.repo)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+                self.assertIn(str(self.marker.resolve()), result[1])
+        for cmd in (f"cd {other} && gh pr merge 5 -R Other/Repo",
+                    f"cd {other} && gh pr ready https://github.com/Other/Repo/pull/5",
+                    f"cd {other} && gh pr create -R Other/Repo",
+                    f"cd {other} && gh api -X PUT repos/Other/Repo/pulls/5/merge",
+                    f"cd {other} && gh pr merge 5",
+                    f"cd {other} && gh pr create",
+                    f"cd {other} && gh api -X POST repos/{{owner}}/{{repo}}/pulls",
+                    f"GH_REPO=Me/Repo; cd {other} && gh pr merge 5"):
+            self.assertIsNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
+        # 印が Herdr 外の linked worktree にある場合も、フックの cwd（メイン）から見つけて止める。
+        linked = self.linked_marker()
+        result = guard.judge({"tool_name": "Bash", "tool_input": {"command": f"cd {other} && gh pr merge 5 -R Me/Repo", "description": "x"},
+                              "cwd": str(self.repo)})
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+        self.assertIn(str(linked), result[1])
+
     def test_clear(self):
         self.marker.unlink()
         self.assertIsNone(guard.check_review_pending("gh pr create", str(self.repo)))

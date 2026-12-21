@@ -1190,7 +1190,8 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
         if targets is None:
             continue
         local, target = targets
-        for directory in review_roots(c, cwd):
+        roots = list(review_roots(c, cwd))
+        for directory in roots:
             found = list(review_markers(directory))
             if found and not other_pr_repo(directory, local):
                 markers.update(found)
@@ -1198,6 +1199,13 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
             target = local  # 手元のリポジトリも特定できない
         elif target is None:
             continue
+        else:
+            # 宛先が書いてある（または graphql で絞れない）ときは、cd 先が確かでもフックの cwd のリポジトリの印も宛先と照合する。
+            norm_cwd = os.path.normpath(cwd)
+            if os.path.isabs(norm_cwd) and os.path.isdir(norm_cwd) and norm_cwd not in {os.path.normpath(r) for r in roots}:
+                found = list(review_markers(norm_cwd))
+                if found and not other_pr_repo(norm_cwd, target):
+                    markers.update(found)
         for marker in herdr_markers():
             if marker not in markers and not other_pr_repo(os.path.dirname(marker), target):
                 markers.add(marker)
