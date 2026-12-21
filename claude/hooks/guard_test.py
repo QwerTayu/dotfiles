@@ -1236,6 +1236,18 @@ class ReviewPending(unittest.TestCase):
         herdr_marker.unlink()
         self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove pw"}, "cwd": str(self.outside)}))
 
+    def test_worktree_remove_by_name_ignorecase(self):
+        import subprocess
+        marker = self.linked_marker(Path(self.outside) / "else" / "pw")
+        data = {"tool_name": "Bash", "tool_input": {"command": "git worktree remove PW"}, "cwd": str(self.repo)}
+        subprocess.run(["git", "-C", self.repo, "config", "core.ignorecase", "true"], check=True)
+        result = guard.judge(data)
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+        self.assertIn(str(marker), result[1])
+        subprocess.run(["git", "-C", self.repo, "config", "core.ignorecase", "false"], check=True)
+        self.assertIsNone(guard.judge(data))
+
     def test_global_ignore(self):
         import subprocess
         root = Path(__file__).resolve().parents[2]

@@ -1250,8 +1250,15 @@ def check_worktree_remove(cmd: str, cwd: str) -> str | None:
                 parts = [p for p in name.split(os.sep) if p]
                 if not parts:
                     continue
+                # Git の末尾一致に合わせる。設定を読めないときも、印を見落とさないよう大小を区別しない。
+                ignorecase = git_out(base, "config", "--bool", "core.ignorecase") != "false"
+                if ignorecase:
+                    parts = [p.casefold() for p in parts]
                 for tree in real_trees:
-                    if tree.split(os.sep)[-len(parts):] == parts:
+                    suffix = tree.split(os.sep)[-len(parts):]
+                    if ignorecase:
+                        suffix = [p.casefold() for p in suffix]
+                    if suffix == parts:
                         m = os.path.join(tree, REVIEW_MARKER)
                         if os.path.isfile(m):
                             markers.add(m)
