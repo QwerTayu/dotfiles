@@ -32,6 +32,8 @@ const RAIL_CELL = 32;
 const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+// spaces-qt: space を作ったときのフォルダ（端末がどこにいても変わらない）。
+const home = (s) => JSON.stringify([s.machine ?? null, s.folder]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
@@ -145,6 +147,9 @@ export default class Spaces extends View {
     const at = {};
     for (const s of sp) at[s.id] = where(s, ps);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
+    // spaces-qt: 端末が space のフォルダの外（フォルダが消えてホームで立ち上がり直したなど）にいて、そこが
+    // リポジトリでなければ、space のフォルダでも聞く。開けなければ lost にする（ordered の lost）。
+    for (const s of sp) if (s.folder && at[s.id] !== home(s) && this.git[at[s.id]] === null) keys.add(home(s));
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
       delete this.checked[k];
@@ -345,7 +350,8 @@ export default class Spaces extends View {
     // spaces-qt: git がそのマシンのどこにも答えていない（マシンが離れている、git がない）なら、名前で分けたままにする。
     const answered = new Set(Object.keys(this.git).filter((k) => !this.lost.has(k)).map((k) => JSON.parse(k)[0]));
     const lost = (k) => this.lost.has(k) && answered.has(JSON.parse(k)[0]);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, lost: lost(where(w, ps)) }));
+    const lostAt = (w, k) => lost(k) || (this.git[k] === null && home(w) !== k && lost(home(w)));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, lost: lostAt(w, where(w, ps)) }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
