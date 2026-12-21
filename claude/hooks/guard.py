@@ -1115,39 +1115,39 @@ def review_markers(directory: str):
 PR_MUTATIONS = ("createPullRequest", "mergePullRequest", "markPullRequestReadyForReview", "enablePullRequestAutoMerge")
 
 
-def graphql_review_pending(c: Cmd, written: set[str], fields: dict, file: str | None) -> bool:
-    """PR を進める操作があるか。本文が読めなければ止める側に倒す。"""
+def graphql_review_pending(c: Cmd, written: set[str], fields: dict, file: str | None) -> str | None:
+    """PR を進める操作があるなら "mutation"、本文が読めなければ "unreadable"、そうでなければ None。"""
     query = fields.get("query", "")
     if file or isinstance(query, FromFile):
         name = file or query
         # 標準入力や、このコマンドの中で書き換えるファイルは読めない。
         if name == "-" or "$" in name:
-            return True
+            return "unreadable"
         if not os.path.isabs(name) and not review_cwd_known(c):
-            return True
+            return "unreadable"
         path = os.path.join(c.cwd, *c.env_dirs, name)
         if "$" in path or os.path.normpath(path) in written or not os.path.isfile(path):
-            return True
+            return "unreadable"
         try:
             limit = 1024 * 1024  # フックで巨大なファイルを読み切らない
             with open(path, encoding="utf-8") as f:
                 query = f.read(limit + 1)
             if len(query) > limit:
-                return True
+                return "unreadable"
             if file:  # --input はリクエスト全体の JSON、-F query=@... はクエリそのもの
                 body = json.loads(query)
                 if not isinstance(body, dict) or not isinstance(body.get("query"), str):
-                    return True
+                    return "unreadable"
                 query = body["query"]
         except (OSError, ValueError, RecursionError):
-            return True
+            return "unreadable"
     elif query.lstrip().startswith(("$", "__HEREDOC__")):
-        return True
-    return any(action in query for action in PR_MUTATIONS)
+        return "unreadable"
+    return "mutation" if any(action in query for action in PR_MUTATIONS) else None
 
 
-def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None] | None:
-    """手元と Herdr 配下で照合する宛先。空文字は全件、None は調べない。"""
+def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None, bool] | None:
+    """(手元の宛先, フックの cwd と Herdr 配下で照合する宛先, Herdr 配下も探すか)。空文字は全件、None は調べない。"""
     pick, _, _ = gh_parts(c)
     if pick[:1] == ["api"]:
         method, end, fields, file = api_parts(c)
@@ -1155,7 +1155,11 @@ def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None] | None:
             return None
         end = end.partition("?")[0].strip("/").removeprefix("https://api.github.com/")
         if end == "graphql":
-            return ("", "") if graphql_review_pending(c, written, fields, file) else None
+            kind = graphql_review_pending(c, written, fields, file)
+            if kind is None:
+                return None
+            # 本文が読めないときは関係のないリポジトリを止めないよう、Herdr 配下の印には当てはめない。
+            return "", "", kind == "mutation"
         if method == "PUT":
             match = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls/(?:\d+|\$[^/]+|\{\})/merge", end)
         elif method == "POST":
@@ -1166,8 +1170,8 @@ def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None] | None:
             return None
         target = match[1]
         if "{owner}" in target or "{repo}" in target:
-            return "", None
-        return target, target
+            return "", None, True
+        return target, target, True
     if pick not in (["pr", "create"], ["pr", "new"], ["pr", "ready"], ["pr", "merge"]):
         return None
     args = list(pr_arguments(c, pick[1]))
@@ -1179,7 +1183,7 @@ def review_targets(c: Cmd, written: set[str]) -> tuple[str, str | None] | None:
     target = pr_target(c, args)
     # create は宛先が別でも手元の変更が PR になる。逆に別の場所から --head で作ることもある。
     local = "" if pick[1] in ("create", "new") else target
-    return local, target or None
+    return local, target or None, True
 
 
 def check_review_pending(cmd: str, cwd: str) -> str | None:
@@ -1189,7 +1193,7 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
         targets = review_targets(c, sh.written)
         if targets is None:
             continue
-        local, target = targets
+        local, target, search_herdr = targets
         roots = list(review_roots(c, cwd))
         for directory in roots:
             found = list(review_markers(directory))
@@ -1206,6 +1210,8 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
                 found = list(review_markers(norm_cwd))
                 if found and not other_pr_repo(norm_cwd, target):
                     markers.update(found)
+        if not search_herdr:
+            continue
         for marker in herdr_markers():
             if marker not in markers and not other_pr_repo(os.path.dirname(marker), target):
                 markers.add(marker)

@@ -1097,6 +1097,42 @@ class ReviewPending(unittest.TestCase):
         self.marker.unlink()
         self.assertIsNone(guard.check_review_pending("gh api graphql -F query=@missing", str(self.repo)))
 
+    def test_api_graphql_unreadable_unrelated_repo(self):
+        import subprocess
+        self.remote()
+        marker = self.linked_marker(self.root / "repo/pending")
+        other = Path(self.outside) / "other"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        subprocess.run(["git", "-C", other, "remote", "add", "origin", "git@github.com:Other/Repo.git"], check=True)
+        # 関係のないリポジトリで本文が読めない graphql は、Herdr 配下の印では止めず、確認の画面に任せる。
+        for cmd in ('gh api graphql -f query="$Q"',
+                    'gh api graphql --input - <<< \'{"query":"query { viewer { login } }"}\'',
+                    "gh api graphql -F query=@missing.graphql",
+                    "gh api graphql -F query=@-",
+                    'cd "$X" && gh api graphql -f query="$Q"'):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(guard.check_review_pending(cmd, str(other)))
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": str(other)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("ask", "gh"))
+        # 本文が読めて PR を進める mutation なら、関係のないリポジトリからでも Herdr 配下の印で止める。
+        mut = other / "mut.graphql"
+        mut.write_text("mutation { createPullRequest }")
+        for cmd in ("gh api graphql -f query='mutation { mergePullRequest }'", "gh api graphql -F query=@mut.graphql"):
+            with self.subTest(cmd=cmd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": str(other)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+                self.assertIn(str(marker), result[1])
+        # フックの cwd または確かな cd 先のリポジトリに印があるときは、本文が読めなくても止める。
+        for cmd, cwd in ((f'cd {other} && gh api graphql -f query="$Q"', str(self.repo)),
+                         (f'cd {self.repo} && gh api graphql -f query="$Q"', str(other))):
+            with self.subTest(cmd=cmd, cwd=cwd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd, "description": "x"}, "cwd": cwd})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("deny", "review-pending"))
+                self.assertIn(str(marker), result[1])
+
     def test_linked_worktree(self):
         marker = self.linked_marker()
         for args in ("merge 31", "ready pending", "merge https://github.com/me/repo/pull/31",

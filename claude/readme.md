@@ -118,7 +118,7 @@ settings.json から `claude/hooks/` のスクリプトを呼ぶ。dotfiles の 
   - 宛先は PR の URL、`-R`・`--repo`、`GH_REPO` の順に見る。`GH_REPO` はコマンド直前に代入した値か、export されて `env -u`・`env -i` で消されていない値だけを使う。
   - 宛先が書いてあれば、別の場所から打ってもフックの開始場所と Herdr 配下の印を探す。印のある worktree のすべての remote と宛先が違うと分かれば、その印では止めない。owner/repo の大文字と小文字の違いと末尾の `.git` は無視する。`create` と `new` は宛先を変えても手元の変更を PR にできるので、手元の印では必ず止める。
   - `gh api` は `POST repos/<owner>/<repo>/pulls` と `PUT repos/<owner>/<repo>/pulls/<番号>/merge` を見る。メソッドの指定がなくてもフィールドか `--input` があれば POST とみなす。`{owner}`・`{repo}` は手元のリポジトリを調べる。宛先が書いてあれば、手元・フックの開始場所・Herdr 配下の印を remote と照合する。
-  - `gh api graphql` は `createPullRequest`・`mergePullRequest`・`markPullRequestReadyForReview`・`enablePullRequestAutoMerge` が本文にあるときと、本文を読めないときに、手元・フックの開始場所・Herdr 配下に印があれば止める。GET・HEAD は対象外。
+  - `gh api graphql` は `createPullRequest`・`mergePullRequest`・`markPullRequestReadyForReview`・`enablePullRequestAutoMerge` が本文にあるときに、手元・フックの開始場所・Herdr 配下に印があれば止める。本文を読めないときは手元とフックの開始場所の印だけを見て、Herdr 配下の印には当てはめない（印がなければ確認の画面に任せる）。GET・HEAD は対象外。
 - `check_worktree_remove` は `cd`・`git -C` を踏まえて削除先の一番上を見る。パスがそのまま worktree に当たらないときは、`git worktree list` からパスの末尾（区切り単位）が引数に合う worktree も全部見る。印は Git が無視するので、`--force` なしでも消えてしまう。削除先や一覧を読み取れないときは Herdr 配下に印があれば止める。
 - 秘密の場所を読む判定（`check_secret_read`）は、`cat` などの読むコマンドの形だけを見る。`python3 -c "open(...)"`・`node -e`・`source`・`.` のように、別のプログラムの中で読む形は見分けられない（PR #21 の確かめ役の 10。決まりの文が頼り）。
 - テストは `python3 -I -B claude/hooks/guard_test.py`（`-B` で `__pycache__` を作らない）。決まりを足したら、テストも足す。
