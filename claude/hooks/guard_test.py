@@ -1152,6 +1152,54 @@ class ReviewPending(unittest.TestCase):
         marker.unlink()
         self.assertIsNone(guard.judge(data))
 
+    def test_worktree_remove_by_name(self):
+        import subprocess
+        pw = Path(self.outside) / "else" / "pw"
+        marker = self.linked_marker(pw)
+        plain = Path(self.outside) / "else" / "plain"
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "plain", plain], check=True)
+        for cmd in ("git worktree remove pw", "git worktree remove --force pw", "git worktree remove else/pw",
+                    "git worktree remove pw/", "git -C sub worktree remove pw", "cd sub && git worktree remove pw",
+                    "env -C sub git worktree remove pw"):
+            with self.subTest(cmd=cmd):
+                result = guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)})
+                self.assertIsNotNone(result)
+                self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+                self.assertIn(str(marker), result[1])
+        # 同名の普通のフォルダが手元にあっても、worktree でなければ git は末尾一致の worktree を消す。
+        (self.repo / "pw").mkdir()
+        result = guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove pw"}, "cwd": str(self.repo)})
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+        self.assertIn(str(marker), result[1])
+        (self.repo / "pw").rmdir()
+        for cmd in ("git worktree remove w", "git worktree remove se/pw", "git worktree remove plain"):
+            self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.repo)}), cmd)
+        # 末尾が重なる worktree が複数あるときは、全部見てどれかに印があれば止める。
+        dup1, dup2 = Path(self.outside) / "d1" / "dup", Path(self.outside) / "d2" / "dup"
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "dup1", dup1], check=True)
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "dup2", dup2], check=True)
+        dup_marker = dup2.resolve() / self.marker.name
+        dup_marker.touch()
+        result = guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove dup"}, "cwd": str(self.repo)})
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+        self.assertIn(str(dup_marker), result[1])
+        marker.unlink()
+        dup_marker.unlink()
+        self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove pw"}, "cwd": str(self.repo)}))
+        # 一覧が読めないときは、WORKTREES_ROOT の下に印があれば止める。
+        herdr_wt = self.root / "repo" / "pending"
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "herdr-p", herdr_wt], check=True)
+        herdr_marker = herdr_wt.resolve() / self.marker.name
+        herdr_marker.touch()
+        result = guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove pw"}, "cwd": str(self.outside)})
+        self.assertIsNotNone(result)
+        self.assertEqual((result[0], result[2]), ("deny", "worktree-remove"))
+        self.assertIn(str(herdr_marker), result[1])
+        herdr_marker.unlink()
+        self.assertIsNone(guard.judge({"tool_name": "Bash", "tool_input": {"command": "git worktree remove pw"}, "cwd": str(self.outside)}))
+
     def test_global_ignore(self):
         import subprocess
         root = Path(__file__).resolve().parents[2]

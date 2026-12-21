@@ -1086,18 +1086,27 @@ def review_roots(c: Cmd, cwd: str):
         yield path
 
 
-def review_markers(directory: str):
+def worktree_paths(directory: str) -> list[str] | None:
     listing = git_out(directory, "worktree", "list", "--porcelain", "-z")
     if not listing:
+        return None
+    paths = []
+    for record in listing.split("\0\0"):
+        path = record.partition("\0")[0].removeprefix("worktree ")
+        if os.path.isabs(path):  # 末尾の空レコードも除く
+            paths.append(path)
+    return paths
+
+
+def review_markers(directory: str):
+    paths = worktree_paths(directory)
+    if paths is None:
         # 一覧が取れなくても、今の worktree の印は見る。
         top = git_out(directory, "rev-parse", "--show-toplevel")
         if not top:
             return
-        listing = "worktree " + top
-    for record in listing.split("\0\0"):
-        path = record.partition("\0")[0].removeprefix("worktree ")
-        if not os.path.isabs(path):  # 末尾の空レコードも除く
-            continue
+        paths = [top]
+    for path in paths:
         marker = os.path.join(path, REVIEW_MARKER)
         if os.path.isfile(marker):
             yield marker
@@ -1209,10 +1218,29 @@ def check_worktree_remove(cmd: str, cwd: str) -> str | None:
             path = os.path.join(base, name)
             if "$" in path or not os.path.isabs(path) or (not os.path.isabs(name) and not git_sure(c)):
                 markers.update(herdr_markers())
-            else:
-                marker = os.path.join(os.path.realpath(path), REVIEW_MARKER)
-                if os.path.isfile(marker):
-                    markers.add(marker)
+                continue
+            real = os.path.realpath(path)
+            marker = os.path.join(real, REVIEW_MARKER)
+            if os.path.isfile(marker):
+                markers.add(marker)
+            elif not os.path.isabs(name):
+                # パスが worktree に当たらなければ、git は末尾一致（os.sep 区切り）で worktree を探す。
+                trees = worktree_paths(base)
+                if trees is None:
+                    if not os.path.exists(path):
+                        markers.update(herdr_markers())
+                    continue
+                real_trees = [os.path.realpath(t) for t in trees]
+                if real in real_trees:
+                    continue
+                parts = [p for p in name.split(os.sep) if p]
+                if not parts:
+                    continue
+                for tree in real_trees:
+                    if tree.split(os.sep)[-len(parts):] == parts:
+                        m = os.path.join(tree, REVIEW_MARKER)
+                        if os.path.isfile(m):
+                            markers.add(m)
     if markers:
         return ("\n".join(sorted(markers)) + "\n後回しのレビューの印がある worktree は消さない。"
                 "印のレビューを済ませ、その件を消してから打ち直す。")
