@@ -900,6 +900,22 @@ class ReviewPending(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertIsNotNone(guard.check_review_pending(cmd, self.outside))
 
+    def test_uv_mise_chdir(self):
+        for prefix in (f"uv run --directory {self.repo}", "uv run --with x --directory=repo --",
+                       f"mise exec -C {self.repo} --", "mise x --cd repo --", "mise exec node@24 --cd=repo --",
+                       "env -C repo/sub uv run --directory .."):
+            with self.subTest(prefix=prefix):
+                self.assertIsNotNone(guard.check_review_pending(prefix + " gh pr merge 31", self.outside))
+        for prefix in ("uv run", "mise x --"):
+            cmd = f"{prefix} gh pr create --title '--directory=repo'"
+            self.assertIsNone(guard.check_review_pending(cmd, self.outside))
+
+    def test_uv_separator(self):
+        # 値を取ると知らないオプションがあっても、-- の後ろがコマンドだと分かる。
+        prefix = "uv run --with-requirements req.txt"
+        self.assertEqual(guard.commands(prefix + " -- git push", self.outside)[0].name, "git")
+        self.assertIsNotNone(guard.check_review_pending(prefix + " --directory repo -- gh pr merge 31", self.outside))
+
     def check_from_unrelated_repo(self, cmd):
         import subprocess
         clean = Path(self.outside) / "clean"

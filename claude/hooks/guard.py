@@ -45,7 +45,7 @@ class Cmd:
     def __init__(self, raw, env, cwd, sure, loop, repo_exported):
         self.env, self.cwd, self.sure, self.loop = env, cwd, sure, loop
         self.repo_exported = repo_exported
-        self.env_dirs: list[str] = []  # env -C の移動先。シェル自体の cwd は変わらない
+        self.env_dirs: list[str] = []  # env・uv・mise の移動先。シェル自体の cwd は変わらない
         self.words = unwrap(raw, self)
         self.name = os.path.basename(self.words[0])
         self.xargs = "xargs" in map(os.path.basename, raw[:len(raw) - len(self.words)])
@@ -69,9 +69,23 @@ def unwrap(words: list[str], cmd: Cmd) -> list[str]:
         name, i = os.path.basename(words[0]), 1
         if (name == "mise" and words[1:2] in (["exec"], ["x"])) or (name == "uv" and words[1:2] == ["run"]):
             i = 2
-            while name == "uv" and i < len(words) and words[i].startswith("-") and words[i] != "--":
-                i += 2 if words[i] in ("--with", "--python", "-p", "--project", "--directory", "--env-file", "--group", "--extra") else 1
-            i = words.index("--") + 1 if "--" in words else i if name == "uv" else len(words)
+            long_dir = "--directory" if name == "uv" else "--cd"
+            separated = "--" in words
+            while i < len(words):
+                w = words[i]
+                if w == "--":
+                    i += 1
+                    break
+                if name == "uv" and not separated and not w.startswith("-"):
+                    break
+                i += 1
+                if (w == long_dir or name == "mise" and w == "-C") and i < len(words):
+                    cmd.env_dirs.append(words[i])
+                    i += 1
+                elif w.startswith(long_dir + "="):
+                    cmd.env_dirs.append(w.split("=", 1)[1])
+                elif name == "uv" and w in ("--with", "--python", "-p", "--project", "--env-file", "--group", "--extra"):
+                    i += 1
             if i >= len(words):
                 return words
             words = words[i:]
