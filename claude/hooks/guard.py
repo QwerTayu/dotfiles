@@ -2086,7 +2086,7 @@ def body_of(words: list[str], body: tuple, file: tuple) -> str | None:
 
 
 # gh の、値を取るオプション（これ以外の 1 文字は、まとめて書ける）
-GH_VALUES = {"create": "tbFBHalmprTR", "new": "tbFBHalmprTR", "merge": "tbFAR", "comment": "bFR", "review": "bFR", "close": "cR"}
+GH_VALUES = {"create": "tbFBHalmprTR", "new": "tbFBHalmprTR", "ready": "R", "merge": "tbFAR", "comment": "bFR", "review": "bFR", "close": "cR"}
 GH_LONG = ("--body", "--body-file", "--title", "--subject", "--comment", "--repo", "--reason", "--author-email", "--match-head-commit")
 
 
@@ -2239,7 +2239,9 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
         if api:
             parts.append(api + ("。くり返しの中なので、何回も動く" if c.loop else ""))
             continue
-        if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in ("create", "new", "merge", "comment", "review", "close"):
+        if len(pick) < 2 or pick[0] not in ("pr", "issue") or pick[1] not in GH_VALUES:
+            continue
+        if pick[1] == "ready" and pick[0] != "pr":
             continue
         if {"--help", "-h"} & set(words):
             continue  # 使い方を見るだけ
@@ -2256,6 +2258,9 @@ def explain_gh(cmd: str, cwd: str = "/") -> str | None:
                 title = f"「{preview(t)}」" if t else "（題の指定なし）"
             base = flag(words, "--base", "-B")
             text = f"{what} を作る：{title}" + (f"（{base} へ）" if base else "") + (f"。{body}" if body else "")
+        elif verb == "ready":
+            undo = dict(pr_arguments(c, verb)).get("--undo") == "true"
+            text = f"{what} を下書きに戻す" if undo else f"{what} を ready にする（レビューを頼める状態にする）"
         elif verb == "merge":
             labels = {"--merge": "マージコミット", "--squash": "squash", "--rebase": "rebase", "--delete-branch": "ブランチを消す",
                       "--admin": "保護を無視する（--admin）", "--auto": "条件がそろったら自動で"}
