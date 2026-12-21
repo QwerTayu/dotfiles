@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""一時プロファイルで起動して親を失った Chrome を探す。"""
+import argparse
+import ctypes
+import math
+import os
+import re
+import signal
+import subprocess
+import time
+from dataclasses import dataclass
+from datetime import datetime
+
+TEMP = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
+BROWSERS = ("Google Chrome", "Google Chrome for Testing", "Chromium")
+
+
+def seconds(etime):
+    days, _, clock = etime.rpartition("-")
+    hours, minutes, secs = ([0] + list(map(int, clock.split(":"))))[-3:]
+    return ((int(days or 0) * 24 + hours) * 60 + minutes) * 60 + secs
+
+
+def command(pid):
+    # ps の command 列では空白と引数の境界を区別できない。
+    # Darwin の KERN_PROCARGS2 は argc、実行パス、パディング、argv、環境変数の順。
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    buf = ctypes.create_string_buffer(os.sysconf("SC_ARG_MAX"))
+    size = ctypes.c_size_t(len(buf))
+    if ctypes.CDLL(None).sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+        return None
+    raw = buf.raw[:size.value]
+    count = int.from_bytes(raw[:4], "little")
+    path, _, rest = raw[4:].partition(b"\0")
+    if not 0 < count < len(rest):
+        return None
+    fields = rest.lstrip(b"\0").split(b"\0", count)
+    if len(fields) == count + 1:
+        return (os.fsdecode(path), *map(os.fsdecode, fields[:-1]))
+
+
+def profile(args):
+    values = []
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg == "--user-data-dir":
+            values.append(args[i+1] if i+1 < len(args) else "")
+        elif arg.startswith("--user-data-dir="):
+            values.append(arg.split("=", 1)[1])
+    if len(values) == 1:
+        path = values[0]
+        if path.startswith(TEMP) and os.path.realpath(path).startswith(TEMP):
+            return path
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    parent: int
+    age: int
+    cmd: tuple
+    directory: str
+    helper: bool
+
+
+def processes(output, read=command):
+    result = {}
+    for line in output.splitlines():
+        pid, parent, elapsed, name = line.split(None, 3)
+        if not any(word in name for word in (*BROWSERS, "chrome-headless-shell")):
+            continue
+        cmd = read(int(pid))
+        if not cmd:
+            continue
+        path, _, *args = cmd
+        helper = any(arg.startswith("--type=") for arg in args)
+        browser = (path.endswith(tuple("/Contents/MacOS/" + b for b in BROWSERS))
+                   or os.path.basename(path) == "chrome-headless-shell")
+        if not browser and not (helper and re.fullmatch(
+                r"(Google Chrome(?: for Testing)?|Chromium) Helper( \([^)]+\))?",
+                os.path.basename(path))):
+            continue
+        directory = profile(args)
+        if directory and int(pid) > 1:
+            result[int(pid)] = Process(int(pid), int(parent), seconds(elapsed),
+                                       cmd, directory, helper)
+    return result
+
+
+def snapshot(pid=None):
+    select = ["-p", str(pid)] if pid else ["-U", str(os.getuid())]
+    ps = subprocess.run(["/bin/ps", "-ww", *select, "-o", "pid=,ppid=,etime=,comm="],
+                        capture_output=True, text=True, errors="replace")
+    if ps.returncode and not (pid and ps.returncode == 1 and not ps.stderr):
+        raise OSError(ps.stderr.strip() or "ps に失敗")
+    return processes(ps.stdout)
+
+
+def log(p, action):
+    print(f"{datetime.now().isoformat(timespec='seconds')} pid={p.pid} "
+          f"etime={p.age}s --user-data-dir={p.directory!r} {action}", flush=True)
+
+
+def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
+         sleep=time.sleep, clock=time.monotonic):
+    def check(p):
+        current = scan(p.pid).get(p.pid)
+        if not current:
+            log(p, "終了または再確認できず")
+        elif (current.cmd != p.cmd or current.age < p.age
+              or current.directory != p.directory
+              or current.parent != p.parent and not (p.helper and current.parent == 1)):
+            log(p, "プロセスが変わったので見送り")
+        else:
+            return current
+
+    def send(p, sig):
+        try:
+            kill(p.pid, sig)
+        except OSError as error:
+            log(p, f"{sig.name} 失敗 {error}")
+            return False
+        log(p, f"{sig.name} 送信")
+        return True
+
+    for p in scan().values():
+        if p.helper or p.parent != 1 or p.age < hours * 3600:
+            continue
+        if not apply:
+            log(p, "候補")
+            continue
+        current = check(p)
+        if not current or not send(current, signal.SIGTERM):
+            continue
+        deadline = clock() + 10
+        while (remaining := deadline - clock()) > 0:
+            sleep(min(1, remaining))
+            current = check(current)
+            if not current:
+                break
+        else:
+            helpers = [h for h in scan().values() if h.helper and h.parent == p.pid
+                       and h.directory == p.directory]
+            current = check(current)
+            if current and send(current, signal.SIGKILL):
+                for helper in helpers:
+                    if verified := check(helper):
+                        send(verified, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hours", type=float, default=1)
+    parser.add_argument("--apply", action="store_true")
+    options = parser.parse_args()
+    if not math.isfinite(options.hours) or options.hours <= 0:
+        parser.error("--hours には正の有限値を指定してください")
+    try:
+        reap(options.hours, options.apply)
+    except OSError as error:
+        parser.exit(1, f"プロセスを確認できません {error}\n")
