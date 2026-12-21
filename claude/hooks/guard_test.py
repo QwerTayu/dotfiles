@@ -10,6 +10,7 @@ import guard  # noqa: E402
 # main() は判定を記録する（asklog.py）。テストの判定で、本物の記録（~/.local/state/claude-asks）を増やさない
 import os, tempfile  # noqa: E401,E402
 os.environ["CLAUDE_ASKLOG"] = os.path.join(tempfile.mkdtemp(prefix="guard-test-"), "asks.jsonl")
+guard.WORKTREES_ROOT = str(Path(os.environ["CLAUDE_ASKLOG"]).with_name("worktrees"))
 
 # 偽のトークンは、このフック自身に止められないよう、つないで作る
 FAKE_ANT = "sk-" + "ant-" + "a" * 30
@@ -843,6 +844,9 @@ class ReviewPending(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.outside = tmp.name
+        self.root = Path(tmp.name).resolve() / "worktrees"
+        self.addCleanup(setattr, guard, "WORKTREES_ROOT", guard.WORKTREES_ROOT)
+        guard.WORKTREES_ROOT = str(self.root)
         self.repo = Path(tmp.name) / "repo"
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         (self.repo / "sub").mkdir()
@@ -998,9 +1002,9 @@ class ReviewPending(unittest.TestCase):
             self.assertIsNotNone(guard.check_review_pending(cmd, str(self.repo)), cmd)
         self.assertIsNotNone(guard.check_review_pending("cd repo/missing && gh pr merge", self.outside))
 
-    def linked_marker(self):
+    def linked_marker(self, linked=None):
         import subprocess
-        linked = Path(self.outside) / "linked tree"
+        linked = linked or Path(self.outside) / "linked tree"
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=test", "-c", "user.email=test@example.org",
                         "commit", "--allow-empty", "--no-gpg-sign", "-qm", "init"], check=True)
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-qb", "pending", linked], check=True)
@@ -1008,6 +1012,34 @@ class ReviewPending(unittest.TestCase):
         marker = linked.resolve() / self.marker.name
         marker.touch()
         return marker
+
+    def test_herdr_uncertain_cd(self):
+        marker = self.linked_marker(self.root / "repo/feat/sub/pending")
+        for cmd in (f'cd "$(git -C {self.repo} rev-parse --show-toplevel)" && gh pr merge 31',
+                    f"echo {self.repo} | xargs -I{{}} sh -c 'cd {{}} && gh pr merge 31'",
+                    'cd "$X" && gh pr ready 5', "popd; gh pr create", "false && cd /; gh pr new"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(str(marker), guard.check_review_pending(cmd, self.outside) or "")
+        self.assertIsNone(guard.check_review_pending("gh pr merge 31", self.outside))
+        marker.unlink()
+        self.assertIsNone(guard.check_review_pending('cd "$X" && gh pr ready 5', self.outside))
+
+    def test_herdr_depth_limit(self):
+        self.linked_marker(self.root / "repo/a/b/c/pending")
+        self.assertIsNone(guard.check_review_pending('cd "$X" && gh pr merge', self.outside))
+
+    def test_herdr_target(self):
+        self.remote()
+        marker = self.linked_marker(self.root / "repo/pending")
+        for cmd in ("gh -R me/repo pr create --head pending", "gh pr new --repo=Me/Repo",
+                    "gh pr merge https://github.com/Me/Repo/pull/31", "GH_REPO=me/repo gh pr ready 31"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(str(marker), guard.check_review_pending(cmd, self.outside) or "")
+        for cmd in ("gh pr create -R other/repo", "gh pr merge -R other/repo", "gh pr ready --repo=other/repo",
+                    "GH_REPO=me/repo; gh pr merge 31"):
+            self.assertIsNone(guard.check_review_pending(cmd, self.outside), cmd)
+        self.assertIsNone(guard.check_review_pending("gh pr merge -R other/repo", str(self.repo)))
+        self.assertIsNotNone(guard.check_review_pending("gh pr new -R other/repo", str(self.repo)))
 
     def test_linked_worktree(self):
         marker = self.linked_marker()

@@ -986,12 +986,22 @@ def check_brew(cmd: str, deps=brew_deps, resolve=brew_name) -> str | None:
     return None
 
 
-# ---------- 他人の skill・plugin を入れる ----------
-# 他人の skill は claude/skills.txt に書き、setup-agent-skills.sh が SkillSpector で調べてから入れる（readme）。
-# その道を通らない入れ方を見る。lemo-opuscar を README のとおり plugin で入れてしまった（2026-12-11）
+# ---------- 後回しにしたレビュー ----------
 
-SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles-private/claude/skills.txt）に「owner/repo path/to/skill コミット」の 1 行を足し、./setup-agent-skills.sh で入れる"
-               "（入れる前に skillspector scan --no-llm で調べる）")
+WORKTREES_ROOT = os.path.expanduser("~/.herdr/worktrees")
+REVIEW_MARKER = "REVIEW-PENDING.md"
+
+
+def herdr_markers():
+    """<repo>/<branch> の branch に / が入ることもあるので、根から 4 階層まで見る。"""
+    root = os.path.normpath(WORKTREES_ROOT)
+    for path, dirs, files in os.walk(root):
+        if REVIEW_MARKER in files:
+            marker = os.path.join(path, REVIEW_MARKER)
+            if os.path.isfile(marker):
+                yield marker
+        if path.count(os.sep) - root.count(os.sep) >= 4:
+            dirs.clear()
 
 
 def other_pr_repo(directory: str, target: str) -> bool:
@@ -1088,7 +1098,7 @@ def review_markers(directory: str):
         path = record.partition("\0")[0].removeprefix("worktree ")
         if not os.path.isabs(path):  # 末尾の空レコードも除く
             continue
-        marker = os.path.join(path, "REVIEW-PENDING.md")
+        marker = os.path.join(path, REVIEW_MARKER)
         if os.path.isfile(marker):
             yield marker
 
@@ -1105,16 +1115,32 @@ def check_review_pending(cmd: str, cwd: str) -> str | None:
                 or pick[1] == "ready" and options.get("--undo") == "true"
                 or pick[1] == "merge" and options.get("--disable-auto") == "true"):
             continue
-        # create は送り先を変えても手元の変更が PR になる。
-        repo = pr_target(c, args) if pick[1] in ("ready", "merge") else ""
+        target = pr_target(c, args)
+        # create は宛先が別でも手元の変更が PR になる。逆に別の場所から --head で作ることもある。
+        local = "" if pick[1] in ("create", "new") else target
         for directory in review_roots(c, cwd):
             found = list(review_markers(directory))
-            if found and not other_pr_repo(directory, repo):
+            if found and not other_pr_repo(directory, local):
                 markers.update(found)
+        if not review_cwd_known(c):
+            target = local  # 手元のリポジトリも特定できない
+        elif not target:
+            continue
+        for marker in herdr_markers():
+            if marker not in markers and not other_pr_repo(os.path.dirname(marker), target):
+                markers.add(marker)
     if markers:
         return ("\n".join(sorted(markers)) + "\n後回しのレビューがあるあいだは、このリポジトリの PR の作成・ready・マージは止まる。"
                 "印のレビューを済ませ、その件を消してから打ち直す。")
     return None
+
+
+# ---------- 他人の skill・plugin を入れる ----------
+# 他人の skill は claude/skills.txt に書き、setup-agent-skills.sh が SkillSpector で調べてから入れる（readme）。
+# その道を通らない入れ方を見る。lemo-opuscar を README のとおり plugin で入れてしまった（2026-12-11）
+
+SKILL_ROUTE = ("claude/skills.txt（非公開のリポジトリなら ~/dotfiles-private/claude/skills.txt）に「owner/repo path/to/skill コミット」の 1 行を足し、./setup-agent-skills.sh で入れる"
+               "（入れる前に skillspector scan --no-llm で調べる）")
 
 
 def check_gh_skill(cmd: str, cwd: str) -> str | None:
