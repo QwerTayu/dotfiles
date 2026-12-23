@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一時プロファイルで起動して親を失った Chrome を探す。"""
+"""一時プロファイルで起動して親を失った Chrome を止める。"""
 import argparse
 import ctypes
 import math
