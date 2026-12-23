@@ -68,8 +68,15 @@ class Process:
 def processes(output, read=command):
     result = {}
     for line in output.splitlines():
-        pid, parent, elapsed, name = line.split(None, 3)
+        fields = line.split(None, 3)
+        if len(fields) < 4:
+            continue
+        pid, parent, elapsed, name = fields
         if not any(word in name for word in (*BROWSERS, "chrome-headless-shell")):
+            continue
+        try:
+            age = seconds(elapsed)
+        except ValueError:
             continue
         cmd = read(int(pid))
         if not cmd:
@@ -84,8 +91,7 @@ def processes(output, read=command):
             continue
         directory = profile(args)
         if directory and int(pid) > 1:
-            result[int(pid)] = Process(int(pid), int(parent), seconds(elapsed),
-                                       cmd, directory, helper)
+            result[int(pid)] = Process(int(pid), int(parent), age, cmd, directory, helper)
     return result
 
 
