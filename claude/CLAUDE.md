@@ -75,11 +75,11 @@
 - NUTMEG の Hub（`wss://cctag-hub.iodine2.net`）には 2 つ目の Spoke をつなぐ。設定は `~/.config/cctag/nutmeg.env` で、launchd の `com.qwertayu.cctag-spoke-nutmeg` が `CCTAG_ENV_FILE` で読ませて起動する（ログは `~/Library/Logs/cctag-spoke-nutmeg.log`）。
 - 起動したら、Slack のスレッドで `@cctag connect` を送って Claude Code が動いているターミナルにつなぐ。
 
-# Claude in Chrome
+# ブラウザの操作
 
-- Claude in Chrome（`mcp__claude-in-chrome__*`）は、Dia ではなく Google Chrome で使う（Dia の拡張機能は調子が悪いため、当分のあいだ）。
-- 拡張機能は Dia にも入っているので、つながっているブラウザが複数あることがある。初めてブラウザを使うときは `list_connected_browsers` で一覧を見て、名前が `Google Chrome` のものを `select_browser` で選ぶ。
-- `Google Chrome` という名前のものがなければ、`switch_browser` を呼び、Google Chrome の拡張機能で「Connect」を押して名前を `Google Chrome` にしてもらうよう、ユーザーに伝える。Dia（ほかの名前のブラウザ）は選ばない。
+- ブラウザは Cra（`brew install --cask cra`）を使う。Claude Code からブラウザを操作するときは、Claude in Chrome（`mcp__claude-in-chrome__*`）ではなく、Cra の CLI `cra`（skill `cra`）を使う。Claude in Chrome は、ユーザーがブラウザの中で Claude を呼ぶためだけに使う（2026-12-23）。
+- `cra` と skill `cra`（`~/.claude/skills/cra`・`~/.agents/skills/cra`）は、Cra の設定（Settings > AI > Agents > Command line）が書き、Cra が更新のたびに書き直す。他人の skill の決まった入れ方（`skills.txt`）は通らないが、ユーザーが中身を見て使うと決めた（2026-12-23）。
+- 操作を動画に録るときは、`cra tab_show` でタブを手前に出し、`screencapture -v -k -V <秒> -R x,y,w,h <ファイル>.mov` で録る（Herdr に画面収録の権限がある）。
 
 # stack-diagram
 
