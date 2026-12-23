@@ -13,6 +13,7 @@ from datetime import datetime
 
 TEMP = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 BROWSERS = ("Google Chrome", "Google Chrome for Testing", "Chromium")
+TIMEOUT = 30  # ps と lsof を待つ秒数
 
 
 def seconds(etime):
@@ -95,10 +96,13 @@ def processes(output, read=command):
     return result
 
 
-def snapshot(pid=None):
+def snapshot(pid=None, run=subprocess.run):
     select = ["-p", str(pid)] if pid else ["-U", str(os.getuid())]
-    ps = subprocess.run(["/bin/ps", "-ww", *select, "-o", "pid=,ppid=,etime=,comm="],
-                        capture_output=True, text=True, errors="replace")
+    try:
+        ps = run(["/bin/ps", "-ww", *select, "-o", "pid=,ppid=,etime=,comm="],
+                 capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise OSError("ps が時間切れ")
     if ps.returncode and not (pid and ps.returncode == 1 and not ps.stderr):
         raise OSError(ps.stderr.strip() or "ps に失敗")
     return processes(ps.stdout)
@@ -108,12 +112,12 @@ def connected(pid, run=subprocess.run):
     # 確立済みの TCP 接続があれば、エージェントが CDP で使っている最中とみなす。
     # ふだんの Chrome 本体は TCP を持たない（ページの通信は NetworkService の Helper が持つ）ので、
     # ポートの指定の形によらず調べる。
-    # lsof が失敗したときは、使用中とみなして止めない。
+    # lsof が失敗したときと時間切れのときは、使用中とみなして止めない。
     try:
         lsof = run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid),
                     "-iTCP", "-sTCP:ESTABLISHED"],
-                   capture_output=True, text=True, errors="replace")
-    except OSError:
+                   capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
         return True
     return bool(lsof.stdout.strip()) or lsof.returncode != 1 or bool(lsof.stderr.strip())
 

@@ -1,6 +1,7 @@
 import io
 import runpy
 import signal
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -100,6 +101,16 @@ class Reaper(unittest.TestCase):
         self.assertTrue(r.connected(42, run(1, err="lsof: error")))
         self.assertTrue(r.connected(42, run(2)))
         self.assertTrue(r.connected(42, broken))
+
+    def test_hang(self):
+        # lsof が時間切れなら使用中とみなし、ps が時間切れなら OSError にする。
+        def hang(cmd, **kwargs):
+            self.assertIn("timeout", kwargs)
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        self.assertTrue(r.connected(42, hang))
+        with self.assertRaises(OSError):
+            r.snapshot(run=hang)
 
     def test_reused(self):
         for other in (replace(self.main, age=1), replace(self.main, cmd=("other",))):
