@@ -104,13 +104,29 @@ def snapshot(pid=None):
     return processes(ps.stdout)
 
 
+def debugging(args):
+    return any(re.fullmatch(r"--remote-debugging-port=0*[1-9][0-9]*", arg) for arg in args)
+
+
+def connected(pid, run=subprocess.run):
+    # 確立済みの TCP 接続があれば、エージェントが CDP で使っている最中とみなす。
+    # lsof が失敗したときは、使用中とみなして止めない。
+    try:
+        lsof = run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid),
+                    "-iTCP", "-sTCP:ESTABLISHED"],
+                   capture_output=True, text=True, errors="replace")
+    except OSError:
+        return True
+    return bool(lsof.stdout.strip()) or lsof.returncode != 1 or bool(lsof.stderr.strip())
+
+
 def log(p, action):
     print(f"{datetime.now().isoformat(timespec='seconds')} pid={p.pid} "
           f"etime={p.age}s --user-data-dir={p.directory!r} {action}", flush=True)
 
 
 def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
-         sleep=time.sleep, clock=time.monotonic):
+         sleep=time.sleep, clock=time.monotonic, busy=connected):
     def check(p):
         current = scan(p.pid).get(p.pid)
         if not current:
@@ -133,6 +149,9 @@ def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
 
     for p in scan().values():
         if p.helper or p.parent != 1 or p.age < hours * 3600:
+            continue
+        if debugging(p.cmd[2:]) and busy(p.pid):
+            log(p, "使用中なので見送り")
             continue
         if not apply:
             log(p, "候補")

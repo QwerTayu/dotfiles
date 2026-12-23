@@ -27,11 +27,12 @@ class Reaper(unittest.TestCase):
         self.kill = Mock()
         self.now = 0
 
-    def run_fake(self, scan):
+    def run_fake(self, scan, busy=None):
         def sleep(delay):
             self.now += delay
 
-        r.reap(apply=True, scan=scan, kill=self.kill, sleep=sleep, clock=lambda: self.now)
+        r.reap(apply=True, scan=scan, kill=self.kill, sleep=sleep, clock=lambda: self.now,
+               busy=busy or Mock(side_effect=AssertionError))
 
     def test_time(self):
         self.assertEqual([r.seconds(t) for t in ("02:03", "01:02:03", "2-01:02:03")],
@@ -65,6 +66,36 @@ class Reaper(unittest.TestCase):
         r.reap(hours=2, scan=lambda: self.row)
         self.kill.assert_not_called()
         self.assertEqual(self.out.getvalue(), "")
+
+    def test_busy(self):
+        rows = sample("--headless=new", FLAG, "--remote-debugging-port=9222")
+        busy = Mock(return_value=True)
+        r.reap(scan=lambda: rows, kill=self.kill, busy=busy)
+        self.run_fake(lambda pid=None: rows, busy)
+        self.kill.assert_not_called()
+        self.assertEqual([c.args for c in busy.call_args_list], [(42,), (42,)])
+        self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 2)
+        self.assertNotIn("候補", self.out.getvalue())
+
+    def test_idle_debugging(self):
+        for port in ("9222", "0", "x"):
+            rows = sample(FLAG, "--remote-debugging-port=" + port)
+            busy = Mock(return_value=False) if port == "9222" else None
+            self.run_fake(Mock(side_effect=[rows, rows, {}]), busy)
+        self.assertEqual(self.kill.call_count, 3)
+
+    def test_connected(self):
+        def run(code, out="", err=""):
+            return lambda *a, **k: SimpleNamespace(returncode=code, stdout=out, stderr=err)
+
+        def broken(*a, **k):
+            raise OSError("lsof がない")
+
+        self.assertFalse(r.connected(42, run(1)))
+        self.assertTrue(r.connected(42, run(0, "COMMAND PID\nChrome 42 TCP\n")))
+        self.assertTrue(r.connected(42, run(1, err="lsof: error")))
+        self.assertTrue(r.connected(42, run(2)))
+        self.assertTrue(r.connected(42, broken))
 
     def test_reused(self):
         for other in (replace(self.main, age=1), replace(self.main, cmd=("other",))):
