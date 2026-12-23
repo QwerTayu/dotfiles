@@ -373,7 +373,10 @@ launchctl bootout gui/$(id -u)/com.qwertayu.cc-calendar                      # �
 `--headless` の有無は問わないので、同じ条件で手動起動した Chrome も対象になる。
 
 - 本体に SIGTERM を送り、10 秒待っても残っていれば、本体と、同じプロファイルを使う本体の子の Helper に SIGKILL を送る。プロファイルは消さない。
-- ログは `~/Library/Logs/kill-stale-headless-chrome.log`。候補がなければ何も書かない。
+- 本体に確立済みの TCP 接続がある Chrome は、CDP でつないで使っている最中とみなす。ログに「使用中なので見送り」と出し、止めない。
+- 使用中かどうかは、調べたその瞬間の接続だけで決める。コマンドのたびにつないで切る使い方では、つないでいない合間に当たると止まる。
+- 画面を開いて使っている一時プロファイルの Chrome（`open -na "Google Chrome" --args --user-data-dir=/tmp/...` など）も対象になる。止まったら起こし直す前提で使う。
+- ログは `~/Library/Logs/kill-stale-headless-chrome.log`。候補も使用中の Chrome もなければ何も書かない。使用中の Chrome があると、30 分ごとに見送りの行が書かれる。
 - テストは `python3 -I chrome/kill_stale_headless_test.py`。本物の Chrome は起動しない。
 
 ```sh
