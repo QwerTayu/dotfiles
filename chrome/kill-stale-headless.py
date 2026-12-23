@@ -44,9 +44,10 @@ def profile(args):
     for arg in args:
         if arg == "--":
             break
-        # Chrome は = の形でしか値を受け取らない。値のないものは空の値として数える。
+        # Chrome は = の形でしか値を受け取らず、ハイフン 1 本もスイッチとして読む。
+        # 値のないものは空の値として数える。
         name, _, value = arg.partition("=")
-        if name == "--user-data-dir":
+        if name in ("--user-data-dir", "-user-data-dir"):
             values.append(value)
     if len(values) == 1:
         path = values[0]

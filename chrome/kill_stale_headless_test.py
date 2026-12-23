@@ -40,10 +40,11 @@ class Reaper(unittest.TestCase):
     def test_candidates(self):
         for path in (CHROME, CHROME + " for Testing", "/x/Contents/MacOS/Chromium",
                      "/x/chrome-headless-shell"):
-            rows = sample(FLAG, path=path)
-            self.assertEqual(rows[42].directory, DIR)
-            r.reap(scan=lambda: rows, kill=self.kill)
-        self.assertEqual(self.out.getvalue().count("候補"), 4)
+            for flag in (FLAG, FLAG[1:]):
+                rows = sample(flag, path=path)
+                self.assertEqual(rows[42].directory, DIR)
+                r.reap(scan=lambda: rows, kill=self.kill)
+        self.assertEqual(self.out.getvalue().count("候補"), 8)
         self.kill.assert_not_called()
 
     def test_skip(self):
@@ -52,7 +53,9 @@ class Reaper(unittest.TestCase):
                      sample("--user-data-dir=/Users/me/Chrome"), sample("--", FLAG),
                      sample(FLAG, FLAG), sample("--user-data-dir=/tmp/../Users/me"),
                      sample("--title=foo " + FLAG),
-                     sample("--user-data-dir", DIR, "about:blank")):
+                     sample("--user-data-dir", DIR, "about:blank"), sample("-user-data-dir"),
+                     sample(FLAG, "-user-data-dir=/Users/me/Chrome"),
+                     sample(FLAG, "-user-data-dir")):
             self.run_fake(lambda pid=None: rows)
         r.reap(hours=2, scan=lambda: self.row)
         self.kill.assert_not_called()
