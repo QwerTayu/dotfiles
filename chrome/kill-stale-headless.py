@@ -75,10 +75,10 @@ def processes(output, read=command):
         if not any(word in name for word in (*BROWSERS, "chrome-headless-shell")):
             continue
         try:
-            age = seconds(elapsed)
+            pid, parent, age = int(pid), int(parent), seconds(elapsed)
         except ValueError:
             continue
-        cmd = read(int(pid))
+        cmd = read(pid)
         if not cmd:
             continue
         path, _, *args = cmd
@@ -90,8 +90,8 @@ def processes(output, read=command):
                 os.path.basename(path))):
             continue
         directory = profile(args)
-        if directory and int(pid) > 1:
-            result[int(pid)] = Process(int(pid), int(parent), age, cmd, directory, helper)
+        if directory and pid > 1:
+            result[pid] = Process(pid, parent, age, cmd, directory, helper)
     return result
 
 

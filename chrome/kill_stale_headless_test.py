@@ -40,7 +40,8 @@ class Reaper(unittest.TestCase):
 
     def test_bad_lines(self):
         read = lambda _: (CHROME, CHROME, FLAG)
-        rows = r.processes(f"\n42 1\n43 1 1:xx {CHROME}\n44 1 01:00:00 {CHROME}\n", read)
+        rows = r.processes(f"\n42 1\n43 1 1:xx {CHROME}\nx 1 01:00:00 {CHROME}\n"
+                           f"45 y 01:00:00 {CHROME}\n44 1 01:00:00 {CHROME}\n", read)
         self.assertEqual(list(rows), [44])
 
     def test_candidates(self):
