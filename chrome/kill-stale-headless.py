@@ -41,13 +41,13 @@ def command(pid):
 
 def profile(args):
     values = []
-    for i, arg in enumerate(args):
+    for arg in args:
         if arg == "--":
             break
-        if arg == "--user-data-dir":
-            values.append(args[i+1] if i+1 < len(args) else "")
-        elif arg.startswith("--user-data-dir="):
-            values.append(arg.split("=", 1)[1])
+        # Chrome は = の形でしか値を受け取らない。値のないものは空の値として数える。
+        name, _, value = arg.partition("=")
+        if name == "--user-data-dir":
+            values.append(value)
     if len(values) == 1:
         path = values[0]
         if path.startswith(TEMP) and os.path.realpath(path).startswith(TEMP):
