@@ -57,6 +57,8 @@ cask "cloudflare-warp"
 cask "codex"
 # Menu bar app for tracking agentic coding limits and usage
 cask "codexbar"
+# Chromium-based web browser
+cask "cra"
 # Voice and text chat software
 cask "discord"
 # Collaborative team software
