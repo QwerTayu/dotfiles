@@ -30,7 +30,7 @@ dotfiles/
 ├── launchd/
 │   ├── com.qwertayu.brew-check.plist          ~/Library/LaunchAgents/ にコピーして登録する（setup.sh）
 │   ├── com.qwertayu.chrome-window-names.plist 同上
-│   ├── com.qwertayu.kill-stale-headless-chrome.plist 同上（30 分ごとに残った Chrome を調べる）
+│   ├── com.qwertayu.kill-stale-headless-chrome.plist 同上（30 分ごとに残った Chrome を止める）
 │   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
 │   ├── com.qwertayu.cctag-spoke-nutmeg.plist  同上（NUTMEG の Hub につなぐ 2 つ目の Spoke）
 │   ├── com.qwertayu.cctag-update.plist        同上（毎日 4:00 に cctag の main から Spoke を作り直す）

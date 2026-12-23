@@ -110,7 +110,7 @@ load_agent() {
 
 # launchd のジョブを登録する（brew-check: 毎日 10:00 に Homebrew の更新を通知、
 # chrome-window-names: 30 秒ごとに Chrome のウィンドウへ profile 名を付ける、
-# kill-stale-headless-chrome: 30 分ごとに、親を失って残った Chrome を調べる、
+# kill-stale-headless-chrome: 30 分ごとに、親を失って残った Chrome を止める、
 # cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
 # cctag-spoke-nutmeg: 同じく NUTMEG の Hub につなぐ 2 つ目の Spoke を起動する、
 # cctag-update: 毎日 4:00 に cctag の main から Spoke を作り直して入れ替える、
