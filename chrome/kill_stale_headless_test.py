@@ -32,7 +32,7 @@ class Reaper(unittest.TestCase):
             self.now += delay
 
         r.reap(apply=True, scan=scan, kill=self.kill, sleep=sleep, clock=lambda: self.now,
-               busy=busy or Mock(side_effect=AssertionError))
+               busy=busy or Mock(return_value=False))
 
     def test_time(self):
         self.assertEqual([r.seconds(t) for t in ("02:03", "01:02:03", "2-01:02:03")],
@@ -49,7 +49,7 @@ class Reaper(unittest.TestCase):
             for flag in (FLAG, FLAG[1:]):
                 rows = sample(flag, path=path)
                 self.assertEqual(rows[42].directory, DIR)
-                r.reap(scan=lambda: rows, kill=self.kill)
+                r.reap(scan=lambda: rows, kill=self.kill, busy=Mock(return_value=False))
         self.assertEqual(self.out.getvalue().count("候補"), 8)
         self.kill.assert_not_called()
 
@@ -77,12 +77,15 @@ class Reaper(unittest.TestCase):
         self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 2)
         self.assertNotIn("候補", self.out.getvalue())
 
-    def test_idle_debugging(self):
-        for port in ("9222", "0", "x"):
-            rows = sample(FLAG, "--remote-debugging-port=" + port)
-            busy = Mock(return_value=False) if port == "9222" else None
-            self.run_fake(Mock(side_effect=[rows, rows, {}]), busy)
-        self.assertEqual(self.kill.call_count, 3)
+    def test_any_port(self):
+        # ポートの書き方によらず、つないでいれば見送り、つないでいなければ止める。
+        for flags in ((), ("--remote-debugging-port=9222",), ("--remote-debugging-port=0",),
+                      ("-remote-debugging-port=9222",), ("--remote-debugging-pipe",)):
+            rows = sample(FLAG, *flags)
+            for using in (True, False):
+                self.run_fake(Mock(side_effect=[rows, rows, {}]), Mock(return_value=using))
+        self.assertEqual(self.kill.call_count, 5)
+        self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 5)
 
     def test_connected(self):
         def run(code, out="", err=""):

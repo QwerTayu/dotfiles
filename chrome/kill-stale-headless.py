@@ -104,12 +104,10 @@ def snapshot(pid=None):
     return processes(ps.stdout)
 
 
-def debugging(args):
-    return any(re.fullmatch(r"--remote-debugging-port=0*[1-9][0-9]*", arg) for arg in args)
-
-
 def connected(pid, run=subprocess.run):
     # 確立済みの TCP 接続があれば、エージェントが CDP で使っている最中とみなす。
+    # ふだんの Chrome 本体は TCP を持たない（ページの通信は NetworkService の Helper が持つ）ので、
+    # ポートの指定の形によらず調べる。
     # lsof が失敗したときは、使用中とみなして止めない。
     try:
         lsof = run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid),
@@ -150,7 +148,7 @@ def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
     for p in scan().values():
         if p.helper or p.parent != 1 or p.age < hours * 3600:
             continue
-        if debugging(p.cmd[2:]) and busy(p.pid):
+        if busy(p.pid):
             log(p, "使用中なので見送り")
             continue
         if not apply:
