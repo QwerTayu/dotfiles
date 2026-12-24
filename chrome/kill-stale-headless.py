@@ -135,13 +135,36 @@ def connected(pid, run=subprocess.run):
         return "接続を確かめられないので見送り"
 
 
+def piped(pid, run=subprocess.run):
+    # --remote-debugging-pipe の Chrome は fd 3 で CDP を受け、fd 4 で返す。
+    # 相手の側を誰かが持っていれば、lsof の名前が ->0x… になる。
+    # 相手が閉じると、パイプは名前が空に、UNIX ソケット（Node が起こすとこちら）は ->(none) になる。
+    # 相手がいれば見送りの理由を返し、いなければ None を返す（TCP の接続で決める）。
+    # lsof の打ち方と、失敗・時間切れの扱いは connected() と同じ。
+    try:
+        lsof = run(["/usr/sbin/lsof", "-b", "-w", "-nP", "-a", "-p", str(pid), "-d", "3,4",
+                    "-F", "fn"],
+                   capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return "接続を確かめられないので見送り"
+    fd = None
+    for line in lsof.stdout.splitlines():
+        if line.startswith("f"):
+            fd = line[1:]
+        elif fd in ("3", "4") and line.startswith("n->") and line != "n->(none)":
+            return "パイプで使用中なので見送り"
+    # fd 3・4 がなければ、何も出さずに 0 で終わる。
+    if lsof.returncode or lsof.stderr.strip():
+        return "接続を確かめられないので見送り"
+
+
 def log(p, action):
     print(f"{datetime.now().isoformat(timespec='seconds')} pid={p.pid} "
           f"etime={p.age}s --user-data-dir={p.directory!r} {action}", flush=True)
 
 
 def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
-         sleep=time.sleep, clock=time.monotonic, busy=connected):
+         sleep=time.sleep, clock=time.monotonic, busy=connected, held=piped):
     def check(p):
         current = scan(p.pid).get(p.pid)
         if not current:
@@ -165,8 +188,9 @@ def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
     for p in scan().values():
         if p.helper or p.parent != 1 or p.age < hours * 3600:
             continue
-        # パイプの Chrome はパイプが閉じると自分で終わるので、残っていれば誰かがパイプを持っている。
-        reason = "パイプで使用中なので見送り" if p.pipe else busy(p.pid)
+        # パイプの Chrome はパイプが閉じると自分で終わるので、パイプの相手がいれば使用中とみなす。
+        # 本体が固まって終われずに残ったものは相手がいないので、パイプでない Chrome と同じく TCP で決める。
+        reason = (held(p.pid) if p.pipe else None) or busy(p.pid)
         if reason:
             log(p, reason)
             continue
