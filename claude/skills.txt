@@ -12,3 +12,5 @@ Nutlope/hallmark skills/hallmark 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
 lemomo-ai/lemo-opuscar plugin/skills/lemo-opuscar 439b98af08b04400f8fd8a8dd19cd773c0c96532
 danielwh2/sprite-stacking skills/sprite-stacking 4293acec55c96c79c74c641f3bde5e8e6d07bf4c
 Return7-T/hd2d-world-builder skills/hd2d-world-builder 861b79c2649e12362abb7e3a0fda384776d53ff2
+mattpocock/skills skills/productivity/grill-me v1.3.2
+mattpocock/skills skills/productivity/grilling v1.3.2
