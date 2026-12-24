@@ -29,6 +29,8 @@ brew "mas"
 brew "mise"
 # Lightweight PDF and XPS viewer
 brew "mupdf-tools"
+# PDF rendering library (based on the xpdf-3.0 code base)
+brew "poppler"
 # Extremely fast Python package installer and resolver, written in Rust
 brew "uv"
 # Generate your Xcode project from a spec file and your folder structure
