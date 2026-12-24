@@ -13,6 +13,8 @@ brew "defaultbrowser"
 brew "whisper.cpp"
 # Play, record, convert, and stream many audio and video codecs
 brew "ffmpeg-full"
+# Monitor a directory for changes and run a shell command
+brew "fswatch"
 # GitHub command-line tool
 brew "gh"
 # Quickly rewrite git repository history
@@ -33,6 +35,8 @@ brew "mise"
 brew "mupdf-tools"
 # PDF rendering library (based on the xpdf-3.0 code base)
 brew "poppler"
+# Markup-based typesetting system
+brew "typst"
 # Extremely fast Python package installer and resolver, written in Rust
 brew "uv"
 # Generate your Xcode project from a spec file and your folder structure
@@ -71,6 +75,8 @@ cask "figma"
 cask "firefox", args: { language: "ja" }
 # Japanese Hack variant with Nerd Fonts icons
 cask "font-hackgen-nerd"
+# Sans serif typeface for Japanese
+cask "font-noto-sans-cjk-jp"
 # Japanese JetBrains Mono variant with Nerd Fonts icons
 cask "font-udev-gothic-nf"
 # 3D parametric modeller
