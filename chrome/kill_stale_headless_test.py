@@ -118,6 +118,14 @@ class Reaper(unittest.TestCase):
         self.assertTrue(r.connected(42, run(2)))
         self.assertTrue(r.connected(42, broken))
 
+    def test_mounts(self):
+        # 応答しない NFS の WARNING で使用中と答えないよう、lsof にマウントの stat をさせない。
+        run = Mock(return_value=SimpleNamespace(returncode=1, stdout="", stderr=""))
+        r.connected(42, run)
+        args = run.call_args.args[0]
+        self.assertIn("-b", args)
+        self.assertIn("-w", args)
+
     def test_hang(self):
         # lsof が時間切れなら使用中とみなし、ps が時間切れなら OSError にする。
         def hang(cmd, **kwargs):

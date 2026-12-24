@@ -120,8 +120,10 @@ def connected(pid, run=subprocess.run):
     # ふだんの Chrome 本体は TCP を持たない（ページの通信は NetworkService の Helper が持つ）ので、
     # ポートの指定の形によらず調べる。
     # lsof が失敗したときと時間切れのときは、使用中とみなして止めない。
+    # lsof は -p で絞っても起動時にすべてのマウントを stat し、NFS が応答しないと WARNING を出す。
+    # -b で stat をやめ、-w でそれによる WARNING を消す。
     try:
-        lsof = run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid),
+        lsof = run(["/usr/sbin/lsof", "-b", "-w", "-nP", "-a", "-p", str(pid),
                     "-iTCP", "-sTCP:ESTABLISHED"],
                    capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
