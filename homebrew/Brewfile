@@ -1,3 +1,4 @@
+tap "init-co-jp/tap", trusted: true
 tap "saffsanity/sill"
 # Bourne-Again SHell, a UNIX command interpreter
 brew "bash"
@@ -67,6 +68,8 @@ cask "codex"
 cask "codexbar"
 # Chromium-based web browser
 cask "cra"
+# Walk through a diff the way a senior engineer reads it
+cask "init-co-jp/tap/diff-tour", trusted: true
 # Voice and text chat software
 cask "discord"
 # Collaborative team software
@@ -185,5 +188,6 @@ vscode "xabikos.javascriptsnippets"
 vscode "yzane.markdown-pdf"
 vscode "yzhang.markdown-all-in-one"
 uv "cc-calendar"
+uv "markitdown[all]"
 uv "skillspector", source: "git+https://github.com/NVIDIA/skillspector.git"
 uv "yt-dlp[default,deno]"

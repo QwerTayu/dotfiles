@@ -16,3 +16,5 @@ mattpocock/skills skills/productivity/grill-me v1.3.2
 mattpocock/skills skills/productivity/grilling v1.3.2
 MaryCache/imozuru skills/imozuru v3.1.0
 MaryCache/imozuru skills/imogui v3.1.0
+TMLlaboratory/cite-resolve skills/cite-resolve ec590d489bd01a3c812b042103cfbb0b97204726
+MaryCache/tsuzuri skills/tsuzuri v1.2.0
