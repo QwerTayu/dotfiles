@@ -40,16 +40,21 @@ def command(pid):
         return (os.fsdecode(path), *map(os.fsdecode, fields[:-1]))
 
 
-def profile(args):
+def switch(args, name):
     values = []
     for arg in args:
         if arg == "--":
             break
         # Chrome は = の形でしか値を受け取らず、ハイフン 1 本もスイッチとして読む。
         # 値のないものは空の値として数える。
-        name, _, value = arg.partition("=")
-        if name in ("--user-data-dir", "-user-data-dir"):
+        key, _, value = arg.partition("=")
+        if key in ("--" + name, "-" + name):
             values.append(value)
+    return values
+
+
+def profile(args):
+    values = switch(args, "user-data-dir")
     if len(values) == 1:
         path = values[0]
         if path.startswith(TEMP) and os.path.realpath(path).startswith(TEMP):
@@ -64,6 +69,7 @@ class Process:
     cmd: tuple
     directory: str
     helper: bool
+    pipe: bool
 
 
 def processes(output, read=command):
@@ -92,7 +98,8 @@ def processes(output, read=command):
             continue
         directory = profile(args)
         if directory and pid > 1:
-            result[pid] = Process(pid, parent, age, cmd, directory, helper)
+            result[pid] = Process(pid, parent, age, cmd, directory, helper,
+                                  bool(switch(args, "remote-debugging-pipe")))
     return result
 
 
@@ -152,7 +159,8 @@ def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
     for p in scan().values():
         if p.helper or p.parent != 1 or p.age < hours * 3600:
             continue
-        if busy(p.pid):
+        # パイプの Chrome はパイプが閉じると自分で終わるので、残っていれば誰かがパイプを持っている。
+        if p.pipe or busy(p.pid):
             log(p, "使用中なので見送り")
             continue
         if not apply:

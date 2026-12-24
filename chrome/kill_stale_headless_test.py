@@ -35,6 +35,10 @@ class Reaper(unittest.TestCase):
         r.reap(apply=True, scan=scan, kill=self.kill, sleep=sleep, clock=lambda: self.now,
                busy=busy or Mock(return_value=False))
 
+    def actions(self):
+        # ログの各行の、--user-data-dir より後ろ（何をしたか）
+        return [line.partition(f"{DIR!r} ")[2] for line in self.out.getvalue().splitlines()]
+
     def test_time(self):
         self.assertEqual([r.seconds(t) for t in ("02:03", "01:02:03", "2-01:02:03")],
                          [123, 3723, 176523])
@@ -82,12 +86,24 @@ class Reaper(unittest.TestCase):
     def test_any_port(self):
         # ポートの書き方によらず、つないでいれば見送り、つないでいなければ止める。
         for flags in ((), ("--remote-debugging-port=9222",), ("--remote-debugging-port=0",),
-                      ("-remote-debugging-port=9222",), ("--remote-debugging-pipe",)):
+                      ("-remote-debugging-port=9222",)):
             rows = sample(FLAG, *flags)
             for using in (True, False):
                 self.run_fake(Mock(side_effect=[rows, rows, {}]), Mock(return_value=using))
-        self.assertEqual(self.kill.call_count, 5)
-        self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 5)
+        self.assertEqual(self.kill.call_count, 4)
+        self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 4)
+
+    def test_pipe(self):
+        # パイプで CDP を使う Chrome は、接続がなくても lsof を呼ばずに見送る。-- より後ろは見ない。
+        self.assertFalse(sample(FLAG, "--", "--remote-debugging-pipe")[42].pipe)
+        busy = Mock(return_value=False)
+        for flag in ("--remote-debugging-pipe", "-remote-debugging-pipe",
+                     "--remote-debugging-pipe=cbor"):
+            rows = sample(FLAG, flag)
+            self.run_fake(lambda pid=None: rows, busy)
+        busy.assert_not_called()
+        self.kill.assert_not_called()
+        self.assertEqual(self.actions(), ["使用中なので見送り"] * 3)
 
     def test_connected(self):
         def run(code, out="", err=""):
