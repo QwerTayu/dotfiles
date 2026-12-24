@@ -375,9 +375,10 @@ launchctl bootout gui/$(id -u)/com.qwertayu.cc-calendar                      # �
 - 本体に SIGTERM を送り、10 秒待っても残っていれば、本体と、同じプロファイルを使う本体の子の Helper に SIGKILL を送る。プロファイルは消さない。
 - 本体に確立済みの TCP 接続がある Chrome は、CDP でつないで使っている最中とみなす。ログに「使用中なので見送り」と出し、止めない。
 - 使用中かどうかは、調べたその瞬間の接続だけで決める。コマンドのたびにつないで切る使い方では、つないでいない合間に当たると止まる。
-- `--remote-debugging-pipe` で起動した Chrome は、パイプが閉じると自分で終わるので、残っていれば使用中とみなして止めない。
+- lsof で接続を確かめられない Chrome（lsof の失敗・時間切れ）も、ログに「接続を確かめられないので見送り」と出し、止めない。
+- `--remote-debugging-pipe` で起動した Chrome は、パイプが閉じると自分で終わるので、残っていれば使用中とみなす。ログに「パイプで使用中なので見送り」と出し、止めない。
 - 画面を開いて使っている一時プロファイルの Chrome（`open -na "Google Chrome" --args --user-data-dir=/tmp/...` など）も対象になる。止まったら起こし直す前提で使う。
-- ログは `~/Library/Logs/kill-stale-headless-chrome.log`。候補も使用中の Chrome もなければ何も書かない。使用中の Chrome があると、30 分ごとに見送りの行が書かれる。
+- ログは `~/Library/Logs/kill-stale-headless-chrome.log`。候補も見送る Chrome もなければ何も書かない。見送る Chrome があると、30 分ごとに見送りの行が書かれる。
 - テストは `python3 -I chrome/kill_stale_headless_test.py`。本物の Chrome は起動しない。
 
 ```sh

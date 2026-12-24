@@ -19,6 +19,10 @@ def sample(*args, path=CHROME, parent=1, elapsed="01:00:00", pid=42):
     return r.processes(f"{pid} {parent} {elapsed} {path}", lambda _: (path, path, *args))
 
 
+def lsof(code, out="", err=""):
+    return lambda *a, **k: SimpleNamespace(returncode=code, stdout=out, stderr=err)
+
+
 class Reaper(unittest.TestCase):
     def setUp(self):
         self.out = io.StringIO()
@@ -33,7 +37,7 @@ class Reaper(unittest.TestCase):
             self.now += delay
 
         r.reap(apply=True, scan=scan, kill=self.kill, sleep=sleep, clock=lambda: self.now,
-               busy=busy or Mock(return_value=False))
+               busy=busy or Mock(return_value=None))
 
     def actions(self):
         # ログの各行の、--user-data-dir より後ろ（何をしたか）
@@ -55,7 +59,7 @@ class Reaper(unittest.TestCase):
             for flag in (FLAG, FLAG[1:]):
                 rows = sample(flag, path=path)
                 self.assertEqual(rows[42].directory, DIR)
-                r.reap(scan=lambda: rows, kill=self.kill, busy=Mock(return_value=False))
+                r.reap(scan=lambda: rows, kill=self.kill, busy=Mock(return_value=None))
         self.assertEqual(self.out.getvalue().count("候補"), 8)
         self.kill.assert_not_called()
 
@@ -74,21 +78,22 @@ class Reaper(unittest.TestCase):
         self.assertEqual(self.out.getvalue(), "")
 
     def test_busy(self):
-        rows = sample("--headless=new", FLAG, "--remote-debugging-port=9222")
-        busy = Mock(return_value=True)
-        r.reap(scan=lambda: rows, kill=self.kill, busy=busy)
-        self.run_fake(lambda pid=None: rows, busy)
+        # 見送るときは、つないでいるのか、接続を確かめられないのかを分けてログに書く。
+        for run in (lsof(0, "Chrome 42 TCP\n"), lsof(1, err="lsof: WARNING")):
+            busy = Mock(wraps=lambda pid: r.connected(pid, run))
+            r.reap(scan=lambda: self.row, kill=self.kill, busy=busy)
+            self.run_fake(lambda pid=None: self.row, busy)
+            self.assertEqual([c.args for c in busy.call_args_list], [(42,), (42,)])
         self.kill.assert_not_called()
-        self.assertEqual([c.args for c in busy.call_args_list], [(42,), (42,)])
-        self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 2)
-        self.assertNotIn("候補", self.out.getvalue())
+        self.assertEqual(self.actions(), ["使用中なので見送り"] * 2
+                         + ["接続を確かめられないので見送り"] * 2)
 
     def test_any_port(self):
         # ポートの書き方によらず、つないでいれば見送り、つないでいなければ止める。
         for flags in ((), ("--remote-debugging-port=9222",), ("--remote-debugging-port=0",),
                       ("-remote-debugging-port=9222",)):
             rows = sample(FLAG, *flags)
-            for using in (True, False):
+            for using in ("使用中なので見送り", None):
                 self.run_fake(Mock(side_effect=[rows, rows, {}]), Mock(return_value=using))
         self.assertEqual(self.kill.call_count, 4)
         self.assertEqual(self.out.getvalue().count("使用中なので見送り"), 4)
@@ -96,30 +101,28 @@ class Reaper(unittest.TestCase):
     def test_pipe(self):
         # パイプで CDP を使う Chrome は、接続がなくても lsof を呼ばずに見送る。-- より後ろは見ない。
         self.assertFalse(sample(FLAG, "--", "--remote-debugging-pipe")[42].pipe)
-        busy = Mock(return_value=False)
+        busy = Mock(return_value=None)
         for flag in ("--remote-debugging-pipe", "-remote-debugging-pipe",
                      "--remote-debugging-pipe=cbor"):
             rows = sample(FLAG, flag)
             self.run_fake(lambda pid=None: rows, busy)
         busy.assert_not_called()
         self.kill.assert_not_called()
-        self.assertEqual(self.actions(), ["使用中なので見送り"] * 3)
+        self.assertEqual(self.actions(), ["パイプで使用中なので見送り"] * 3)
 
     def test_connected(self):
-        def run(code, out="", err=""):
-            return lambda *a, **k: SimpleNamespace(returncode=code, stdout=out, stderr=err)
-
         def broken(*a, **k):
             raise OSError("lsof がない")
 
-        self.assertFalse(r.connected(42, run(1)))
-        self.assertTrue(r.connected(42, run(0, "COMMAND PID\nChrome 42 TCP\n")))
-        self.assertTrue(r.connected(42, run(1, err="lsof: error")))
-        self.assertTrue(r.connected(42, run(2)))
-        self.assertTrue(r.connected(42, broken))
+        self.assertIsNone(r.connected(42, lsof(1)))
+        for run in (lsof(0, "COMMAND PID\nChrome 42 TCP\n"),
+                    lsof(1, "Chrome 42 TCP\n", "lsof: error")):
+            self.assertEqual(r.connected(42, run), "使用中なので見送り")
+        for run in (lsof(1, err="lsof: error"), lsof(2), lsof(0), broken):
+            self.assertEqual(r.connected(42, run), "接続を確かめられないので見送り")
 
     def test_mounts(self):
-        # 応答しない NFS の WARNING で使用中と答えないよう、lsof にマウントの stat をさせない。
+        # 応答しない NFS の WARNING で見送りにならないよう、lsof にマウントの stat をさせない。
         run = Mock(return_value=SimpleNamespace(returncode=1, stdout="", stderr=""))
         r.connected(42, run)
         args = run.call_args.args[0]
@@ -127,12 +130,12 @@ class Reaper(unittest.TestCase):
         self.assertIn("-w", args)
 
     def test_hang(self):
-        # lsof が時間切れなら使用中とみなし、ps が時間切れなら OSError にする。
+        # lsof が時間切れなら確かめられないとして見送り、ps が時間切れなら OSError にする。
         def hang(cmd, **kwargs):
             self.assertIn("timeout", kwargs)
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-        self.assertTrue(r.connected(42, hang))
+        self.assertEqual(r.connected(42, hang), "接続を確かめられないので見送り")
         with self.assertRaises(OSError):
             r.snapshot(run=hang)
 

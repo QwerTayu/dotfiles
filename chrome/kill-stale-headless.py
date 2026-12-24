@@ -119,7 +119,8 @@ def connected(pid, run=subprocess.run):
     # 確立済みの TCP 接続があれば、エージェントが CDP で使っている最中とみなす。
     # ふだんの Chrome 本体は TCP を持たない（ページの通信は NetworkService の Helper が持つ）ので、
     # ポートの指定の形によらず調べる。
-    # lsof が失敗したときと時間切れのときは、使用中とみなして止めない。
+    # 見送るときはログに書く理由を返し、止めてよいときは None を返す。
+    # lsof が失敗したときと時間切れのときも、接続を確かめられないとして見送る。
     # lsof は -p で絞っても起動時にすべてのマウントを stat し、NFS が応答しないと WARNING を出す。
     # -b で stat をやめ、-w でそれによる WARNING を消す。
     try:
@@ -127,8 +128,11 @@ def connected(pid, run=subprocess.run):
                     "-iTCP", "-sTCP:ESTABLISHED"],
                    capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
-        return True
-    return bool(lsof.stdout.strip()) or lsof.returncode != 1 or bool(lsof.stderr.strip())
+        return "接続を確かめられないので見送り"
+    if lsof.stdout.strip():
+        return "使用中なので見送り"
+    if lsof.returncode != 1 or lsof.stderr.strip():
+        return "接続を確かめられないので見送り"
 
 
 def log(p, action):
@@ -162,8 +166,9 @@ def reap(hours=1, apply=False, scan=snapshot, kill=os.kill,
         if p.helper or p.parent != 1 or p.age < hours * 3600:
             continue
         # パイプの Chrome はパイプが閉じると自分で終わるので、残っていれば誰かがパイプを持っている。
-        if p.pipe or busy(p.pid):
-            log(p, "使用中なので見送り")
+        reason = "パイプで使用中なので見送り" if p.pipe else busy(p.pid)
+        if reason:
+            log(p, reason)
             continue
         if not apply:
             log(p, "候補")
