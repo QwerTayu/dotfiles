@@ -21,6 +21,8 @@ brew "git-filter-repo"
 brew "glow"
 # CLI for Drive, Gmail, Calendar, Sheets, Docs, Chat, Admin, and more
 brew "googleworkspace-cli"
+# Graph visualization software from AT&T and Bell Labs
+brew "graphviz"
 # Review-first terminal diff viewer for agent-authored changesets
 brew "hunk"
 # Mac App Store command-line interface
