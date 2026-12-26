@@ -21,13 +21,16 @@ dotfiles/
 │   ├── cctag-update.sh     → ~/.local/bin/cctag-update（cctag の main から Spoke を作り直して入れ替える。launchd が毎日実行）
 │   └── test-cctag-update.sh cctag-update.sh を偽のコマンドで動かすテスト
 ├── chrome/
-│   └── chrome-window-names.py → ~/.local/bin/chrome-window-names（Chrome のウィンドウに profile 名を付ける。launchd が 30 秒ごとに実行）
+│   ├── chrome-window-names.py → ~/.local/bin/chrome-window-names（Chrome のウィンドウに profile 名を付ける。launchd が 30 秒ごとに実行）
+│   ├── kill-stale-headless.py → ~/.local/bin/kill-stale-headless-chrome（親を失って残った Chrome を止める）
+│   └── kill_stale_headless_test.py  プロセス一覧とシグナル送信を差し替えるテスト
 ├── gws/
 │   ├── readme.md           Google Cloud の準備と、アカウントの足し方
 │   └── gws.sh              → ~/.local/bin/gws（mise exec を通して gws を呼び、ディレクトリの mise.local.toml で Google アカウントを分ける）
 ├── launchd/
 │   ├── com.qwertayu.brew-check.plist          ~/Library/LaunchAgents/ にコピーして登録する（setup.sh）
 │   ├── com.qwertayu.chrome-window-names.plist 同上
+│   ├── com.qwertayu.kill-stale-headless-chrome.plist 同上（30 分ごとに残った Chrome を止める）
 │   ├── com.qwertayu.cctag-spoke.plist         同上（ログインしたときに cctag の Spoke を裏で起動する）
 │   ├── com.qwertayu.cctag-spoke-nutmeg.plist  同上（NUTMEG の Hub につなぐ 2 つ目の Spoke）
 │   ├── com.qwertayu.cctag-update.plist        同上（毎日 4:00 に cctag の main から Spoke を作り直す）
@@ -360,6 +363,29 @@ launchd の `com.qwertayu.cc-calendar` が、ログインしたときに裏で�
 launchctl print gui/$(id -u)/com.qwertayu.cc-calendar | grep -E 'state|pid'   # 動いているか
 launchctl kickstart -k gui/$(id -u)/com.qwertayu.cc-calendar                 # 起動し直す（更新したあとなど）
 launchctl bootout gui/$(id -u)/com.qwertayu.cc-calendar                      # 止める（次にログインするか setup.sh を実行すると、また動く）
+```
+
+### kill-stale-headless-chrome
+
+画面撮影などのあとに残った Chrome を、launchd が 30 分ごとに `--apply` で止める。
+対象は親が launchd（PPID 1）で、起動から 1 時間以上たった Google Chrome、Google Chrome for Testing、Chromium、chrome-headless-shell の本体。
+`--user-data-dir` が `/tmp/`、`/private/tmp/`、`/var/folders/`、`/private/var/folders/` の下にあるものに限る。
+`--headless` の有無は問わないので、同じ条件で手動起動した Chrome も対象になる。
+
+- 本体に SIGTERM を送り、10 秒待っても残っていれば、本体と、同じプロファイルを使う本体の子の Helper に SIGKILL を送る。プロファイルは消さない。
+- 本体に確立済みの TCP 接続がある Chrome は、CDP でつないで使っている最中とみなす。ログに「使用中なので見送り」と出し、止めない。
+- 使用中かどうかは、調べたその瞬間の接続だけで決める。コマンドのたびにつないで切る使い方では、つないでいない合間に当たると止まる。
+- lsof で接続を確かめられない Chrome（lsof の失敗・時間切れ）も、ログに「接続を確かめられないので見送り」と出し、止めない。
+- `--remote-debugging-pipe` で起動した Chrome は、パイプ（fd 3・4）の相手がいるかを lsof で確かめる。相手がいれば使用中とみなし、ログに「パイプで使用中なので見送り」と出し、止めない。
+- パイプの相手がいない Chrome（本体が固まり、パイプが閉じても終われなかったものなど）は、パイプでない Chrome と同じく TCP の接続で決める。パイプを調べる lsof が失敗・時間切れのときは、「接続を確かめられないので見送り」と出す。
+- パイプの相手を持っているのが CDP を使うプロセスでなく、ほかのプロセス（置き去りの親の子が受け継いだものなど）でも、使用中と見分けられないので見送る。
+- 画面を開いて使っている一時プロファイルの Chrome（`open -na "Google Chrome" --args --user-data-dir=/tmp/...` など）も対象になる。止まったら起こし直す前提で使う。
+- ログは `~/Library/Logs/kill-stale-headless-chrome.log`。候補も見送る Chrome もなければ何も書かない。見送る Chrome があると、30 分ごとに見送りの行が書かれる。
+- テストは `python3 -I chrome/kill_stale_headless_test.py`。本物の Chrome は起動しない。
+
+```sh
+kill-stale-headless-chrome             # 候補だけを見る
+kill-stale-headless-chrome --hours 2   # 起動から 2 時間以上の候補を見る
 ```
 
 ### close-stale-claude
