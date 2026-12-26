@@ -14,6 +14,7 @@ from datetime import datetime
 TEMP = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 BROWSERS = ("Google Chrome", "Google Chrome for Testing", "Chromium")
 TIMEOUT = 30  # ps と lsof を待つ秒数
+GONE = (("PIPE", ""), ("unix", "->(none)"))  # lsof が、相手の閉じた fd 3・4 に出す種類と名前
 
 
 def seconds(etime):
@@ -137,24 +138,33 @@ def connected(pid, run=subprocess.run):
 
 def piped(pid, run=subprocess.run):
     # --remote-debugging-pipe の Chrome は fd 3 で CDP を受け、fd 4 で返す。
-    # 相手の側を誰かが持っていれば、lsof の名前が ->0x… になる。
-    # 相手が閉じると、パイプは名前が空に、UNIX ソケット（Node が起こすとこちら）は ->(none) になる。
-    # 相手がいれば見送りの理由を返し、いなければ None を返す（TCP の接続で決める）。
+    # 相手の側を誰かが持っていれば、lsof の名前が ->0x… になる。種類によらず、使用中として見送る。
+    # lsof が WARNING を出していても、相手が見えれば使用中を先にする。
+    # 相手が閉じると、パイプ（PIPE）は名前が空に、UNIX ソケット（unix。Node が起こすとこちら）は ->(none) になる。
+    # fd 3・4 がすべてこの 2 つの形（GONE）のときだけ、相手がいないとして None を返す（TCP の接続で決める）。
+    # ほかの形（名前付きパイプ、パスに bind した UNIX ソケット、種類か名前の行がないものなど）は、
+    # 相手を確かめられないので見送る。
+    # fd 3・4 がなければ、何も出さずに 0 で終わるので、None を返す。
     # lsof の打ち方と、失敗・時間切れの扱いは connected() と同じ。
     try:
         lsof = run(["/usr/sbin/lsof", "-b", "-w", "-nP", "-a", "-p", str(pid), "-d", "3,4",
-                    "-F", "fn"],
+                    "-F", "ftn"],
                    capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return "接続を確かめられないので見送り"
-    fd = None
+    files = []  # -d 3,4 で絞った fd ごとに、行の頭の文字（t・n）から中身を引く
     for line in lsof.stdout.splitlines():
-        if line.startswith("f"):
-            fd = line[1:]
-        elif fd in ("3", "4") and line.startswith("n->") and line != "n->(none)":
-            return "パイプで使用中なので見送り"
-    # fd 3・4 がなければ、何も出さずに 0 で終わる。
+        if line[:1] == "f":
+            files.append({})
+        elif files and line[:1] in ("t", "n"):
+            files[-1][line[0]] = line[1:]
+    if any(f.get("n", "").startswith("->") and f["n"] != "->(none)" for f in files):
+        return "パイプで使用中なので見送り"
     if lsof.returncode or lsof.stderr.strip():
+        return "接続を確かめられないので見送り"
+    if not lsof.stdout.strip():
+        return None
+    if not files or any((f.get("t"), f.get("n")) not in GONE for f in files):
         return "接続を確かめられないので見送り"
 
 

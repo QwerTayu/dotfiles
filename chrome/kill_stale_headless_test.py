@@ -23,15 +23,19 @@ def lsof(code, out="", err=""):
     return lambda *a, **k: SimpleNamespace(returncode=code, stdout=out, stderr=err)
 
 
-# パイプの Chrome に打った本物の lsof -F fn -d 3,4 の出力（pid は 42 に書き換えた）。
+# パイプの Chrome に打った本物の lsof -F ftn -d 3,4 の出力（pid は 42 に書き換えた）。
 # 親が os.pipe() で渡したとき（相手がいる・相手が閉じた）と、socketpair で渡したとき（Node はこちら）。
-PIPE_HELD = "p42\nf3\nn->0xc3079a44a53386e2\nf4\nn->0x550a4b365326436e\n"
-PIPE_GONE = "p42\nf3\nn\nf4\nn\n"
-SOCKET_HELD = "p42\nf3\nn->0xc535e8f238f6013\nf4\nn->0x3356d0a955f5a292\n"
-SOCKET_GONE = "p42\nf3\nn->(none)\nf4\nn->(none)\n"
+PIPE_HELD = "p42\nf3\ntPIPE\nn->0xc53c98826639fed0\nf4\ntPIPE\nn->0x97d945c0c2a7e9\n"
+PIPE_GONE = "p42\nf3\ntPIPE\nn\nf4\ntPIPE\nn\n"
+SOCKET_HELD = "p42\nf3\ntunix\nn->0x891cbadc150c4091\nf4\ntunix\nn->0xf3b39aad4b4fc9a4\n"
+SOCKET_GONE = "p42\nf3\ntunix\nn->(none)\nf4\ntunix\nn->(none)\n"
 # 片方だけ相手がいるとき（本物の行を組み合わせたもの）
-HALF_HELD = ("p42\nf3\nn\nf4\nn->0x550a4b365326436e\n",
-             "p42\nf3\nn->0xc535e8f238f6013\nf4\nn->(none)\n")
+HALF_HELD = ("p42\nf3\ntPIPE\nn\nf4\ntPIPE\nn->0x97d945c0c2a7e9\n",
+             "p42\nf3\ntunix\nn->0x891cbadc150c4091\nf4\ntunix\nn->(none)\n")
+# 相手が生きていても、lsof が相手を出さない形（本物の出力。パスは短くした）。
+# fd 3・4 が名前付きパイプのときと、パスに bind した UNIX ソケットで accept した接続のとき。
+FIFO = "p42\nf3\ntFIFO\nn/tmp/cdp/in.fifo\nf4\ntFIFO\nn/tmp/cdp/out.fifo\n"
+UNIX_PATH = "p42\nf3\ntunix\nn/tmp/cdp/s\nf4\ntunix\nn/tmp/cdp/s\n"
 
 
 class Reaper(unittest.TestCase):
@@ -113,10 +117,14 @@ class Reaper(unittest.TestCase):
 
     def test_pipe(self):
         # パイプで CDP を使う Chrome は、fd 3・4 のどちらかに相手がいれば、TCP を調べずに見送る。
-        # lsof が WARNING を出しても、相手が見えれば使用中とする。-- より後ろは見ない。
+        # 相手が見えれば、種類によらず（t の行がなくても）、lsof が WARNING を出しても使用中とする。
+        # -- より後ろは見ない。
         self.assertFalse(sample(FLAG, "--", "--remote-debugging-pipe")[42].pipe)
         busy = Mock(return_value=None)
-        runs = [lsof(0, out) for out in (PIPE_HELD, SOCKET_HELD, *HALF_HELD)]
+        runs = [lsof(0, out) for out in (
+            PIPE_HELD, SOCKET_HELD, *HALF_HELD,
+            "p42\nf3\nn->0xc53c98826639fed0\nf4\nn->0x97d945c0c2a7e9\n",
+            "p42\nf3\ntFIFO\nn/tmp/cdp/in.fifo\nf4\ntunix\nn->0xf3b39aad4b4fc9a4\n")]
         runs.append(lsof(1, PIPE_HELD, "lsof: WARNING"))
         for flag in ("--remote-debugging-pipe", "-remote-debugging-pipe",
                      "--remote-debugging-pipe=cbor"):
@@ -132,7 +140,7 @@ class Reaper(unittest.TestCase):
         run = Mock(return_value=SimpleNamespace(returncode=0, stdout=PIPE_HELD, stderr=""))
         r.piped(42, run)
         args = run.call_args.args[0]
-        self.assertEqual(args[args.index("-p"):], ["-p", "42", "-d", "3,4", "-F", "fn"])
+        self.assertEqual(args[args.index("-p"):], ["-p", "42", "-d", "3,4", "-F", "ftn"])
 
     def test_pipe_closed(self):
         # パイプの相手がいない Chrome（本体が固まって終われずに残ったものなど）は、
@@ -167,6 +175,28 @@ class Reaper(unittest.TestCase):
         busy.assert_not_called()
         self.kill.assert_not_called()
         self.assertEqual(self.actions(), ["接続を確かめられないので見送り"] * len(runs))
+
+    def test_pipe_unknown_form(self):
+        # 相手がいないと言えるのは、名前が空の PIPE と、->(none) の unix だけ。
+        # ほかの形は、相手が生きていても相手を出さないことがあるので、TCP を調べずに見送る。
+        rows = sample(FLAG, "--remote-debugging-pipe")
+        busy = Mock(return_value=None)
+        forms = (
+            FIFO, UNIX_PATH,
+            "p42\nf3\ntPIPE\nf4\ntPIPE\n", "p42\nf3\nf4\n",                  # n の行がない
+            "p42\nf3\nn\nf4\nn\n", "p42\nf3\nn->(none)\nf4\nn->(none)\n",    # t の行がない
+            "p42\nf3\ntPIPE\nn\nf4\ntFIFO\nn/tmp/cdp/out.fifo\n",            # 片方だけ知らない形
+            "p42\nf3\ntunix\nn\nf4\ntunix\nn\n",                              # 名前が空の unix
+            "p42\nf3\ntPIPE\nn->(none)\nf4\ntPIPE\nn->(none)\n",              # ->(none) の PIPE
+            "p42\nf3\ntKQUEUE\nn\nf4\ntKQUEUE\nn\n",                          # 知らない種類
+            "p42\n",                                                          # fd の行がない
+        )
+        for out in forms:
+            self.assertEqual(r.piped(42, lsof(0, out)), "接続を確かめられないので見送り", out)
+            self.run_fake(lambda pid=None: rows, busy, lambda pid: r.piped(pid, lsof(0, out)))
+        busy.assert_not_called()
+        self.kill.assert_not_called()
+        self.assertEqual(self.actions(), ["接続を確かめられないので見送り"] * len(forms))
 
     def test_connected(self):
         def broken(*a, **k):
