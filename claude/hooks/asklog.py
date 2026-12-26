@@ -94,6 +94,7 @@ def record(d: dict, source: str, decision: str, kind: str, reason: str = "") -> 
             "cwd": cwd,
             "mode": d.get("permission_mode"),
             "transcript": d.get("transcript_path"),
+            "agent": d.get("agent_id"),  # サブエージェントの中で動いたときだけ入る
             "tool_use_id": d.get("tool_use_id"),
             **describe(tool, inp, cwd),
         }

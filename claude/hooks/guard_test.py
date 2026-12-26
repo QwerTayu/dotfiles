@@ -484,6 +484,70 @@ class Rm(unittest.TestCase):
         self.assertTrue(made(j("parentdir")))
         self.assertTrue(made(j("samplerepo")))
 
+    def test_discard_git(self):
+        # 2026-12-26：settings の ask から移した。サブエージェントの一時ブランチと、一時の worktree の中だけ聞かない
+        import subprocess
+        def repo(d):
+            subprocess.run(["git", "init", "-q", d], check=True)
+            return d
+        temp = repo(tempfile.mkdtemp())
+        outside = repo(tempfile.mkdtemp())
+        os.makedirs(os.path.join(outside, "sub"))
+        orig = guard.in_temp
+        guard.in_temp = lambda p: os.path.realpath(p).startswith(os.path.realpath(temp))
+        try:
+            ok = ["git branch -D worktree-agent-a86e91d4fde667d75", "cd /x && git branch -D worktree-agent-a1 worktree-agent-b2",
+                  "git branch -d topic", "git branch", "git checkout main", "git checkout -b x",
+                  f"cd {temp} && git checkout -- a.ts && git status", f"B={temp}; cd $B && git checkout -- a.ts", f"git -C {temp} checkout -- ."]
+            ask = ["git branch -D topic", "git branch -D worktree-agent-a1 topic", "git branch -D worktree-agent-a1-mine", "git branch -D $b",
+                   "git branch --delete --force topic", "git branch -df topic", "git branch --list | xargs git branch -D",
+                   f"git -C {outside} branch -D topic", f"cd {outside} && git checkout -- .", f"git -C {outside}/sub checkout -- a.ts",
+                   f"cd {temp}; git -C {outside} checkout -- a.ts", f"cd {temp}/none; git checkout -- a.ts",
+                   f"cd {temp} && git --work-tree={outside} checkout -- a.ts", f"cd {temp} && GIT_DIR={outside}/.git git checkout -- a.ts",
+                   f"export GIT_DIR={outside}/.git; cd {temp} && git checkout -- a.ts", f"cd $X && git checkout -- a.ts"]
+            for c in ok:
+                self.assertIsNone(guard.check_discard(c, outside), c)
+            for c in ask:
+                self.assertTrue(guard.check_discard(c, outside), c)
+        finally:
+            guard.in_temp = orig
+        self.assertEqual(self.bash("git branch -D topic")[0], "ask")
+        for c in ("git branch -D topic", "git checkout -- a.ts", "git branch --delete --force topic"):
+            self.assertTrue(guard.fail_closed({"tool_name": "Bash", "tool_input": {"command": c}}), c)  # 落ちても聞く
+            self.assertTrue(guard.explain_unreadable(c + " 'x", "/"), c)  # 形を読めなくても聞く
+
+    def test_made_by_subagent(self):
+        # 2026-12-26：サブエージェントが作ったものは、サブエージェントの記録にだけ証拠がある
+        import json, subprocess, time, datetime
+        r = tempfile.mkdtemp()
+        subprocess.run(["git", "-C", r, "init", "-q"], check=True)
+        j = lambda p: os.path.join(r, p)
+        Path(j("old.txt")).write_text("x")
+        time.sleep(1.1)
+        start = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        time.sleep(0.1)
+        for p in ("agent.ts", "main.ts", "edited.ts", "user.ts"):
+            Path(j(p)).write_text("x")
+
+        def write(path, uses):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            out = [{"type": "user", "timestamp": start, "message": {"content": "x"}}]
+            for k, (name, inp) in enumerate(uses):
+                out.append({"cwd": r, "message": {"content": [{"type": "tool_use", "id": f"{path.stem}{k}", "name": name, "input": inp}]}})
+                out.append({"cwd": r, "message": {"content": [{"type": "tool_result", "tool_use_id": f"{path.stem}{k}", "content": "ok"}]}})
+            path.write_text("\n".join(json.dumps(e) for e in out))
+
+        t = Path(tempfile.mkdtemp())
+        write(t / "s.jsonl", [("Bash", {"command": "touch main.ts"}), ("Edit", {"file_path": j("edited.ts")})])
+        write(t / "s/subagents/agent-a1.jsonl", [("Bash", {"command": "touch agent.ts edited.ts old.txt"})])
+        d = {"transcript_path": str(t / "s.jsonl"), "tool_use_id": "now"}
+        made = guard.made_by({**d, "agent_id": "a1"})
+        for p, want in (("agent.ts", True), ("main.ts", True), ("edited.ts", False), ("user.ts", False), ("old.txt", False)):
+            self.assertEqual(made(j(p)), want, p)
+        self.assertFalse(guard.made_by(d)(j("agent.ts")))  # メインからは、サブエージェントの作ったものを聞く
+        for bad in ("../s", "nope", None):
+            self.assertIsNone(guard.agent_transcript({**d, "agent_id": bad}))
+
     def test_git_rm_not_rm(self):
         self.assertIsNone(self.bash("git rm -q old.txt"))
 

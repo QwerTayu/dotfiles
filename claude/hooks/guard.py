@@ -1599,6 +1599,63 @@ def check_rm(cmd: str, cwd: str, made=None) -> str | None:
     return "消すもの：" + "、".join(f"{p}（{why}）" for p, why in targets)
 
 
+def agent_transcript(d: dict) -> str | None:
+    """サブエージェントの中で動いたとき、その会話の記録。transcript_path は、サブエージェントでもメインの記録を指す（2026-12-26）。"""
+    main, agent = d.get("transcript_path"), d.get("agent_id")
+    if not main or not agent or not re.fullmatch(r"[A-Za-z0-9_-]+", str(agent)):
+        return None
+    p = os.path.join(re.sub(r"\.jsonl$", "", main), "subagents", f"agent-{agent}.jsonl")
+    return p if os.path.isfile(p) else None
+
+
+def made_by(d: dict):
+    """このセッションで作ったものかを見る関数。サブエージェントなら、自分の記録とメインの記録の両方を見る。
+    メインが前からあるファイルとして書き換えたものは、サブエージェントが触っても、作ったとはみなさない。"""
+    main = SessionMade(d.get("transcript_path"), d.get("tool_use_id"))
+    path = agent_transcript(d)
+    if not path:
+        return main
+    own = SessionMade(path, d.get("tool_use_id"))
+
+    def made(p: str) -> bool:
+        if main(p):
+            return True
+        return own(p) and main.first.get(os.path.normpath(p)) is not False
+    return made
+
+
+# ---------- 変更を捨てる git ----------
+# settings の Bash(git branch -D*)・Bash(git checkout -- *) の代わり（2026-12-26）。settings の ask は場所や名前を見分けられず、
+# サブエージェントの使い終わった worktree を片付けるだけで、確認の画面が 25 時間止めたことがある。
+
+AGENT_BRANCH = re.compile(r"worktree-agent-[0-9a-f]+")  # Agent ツールが、サブエージェントの worktree に付ける名前
+
+
+def discards_in_temp(c: Cmd) -> bool:
+    """git checkout -- の働く作業ツリーが、確かに一時の場所の中か。フォルダが worktree でないと、外側のリポジトリに働くので、一番上で見る。"""
+    path, _, _, opts = git_parts(c)
+    if (c.words[0] != "git" or c.xargs or c.wrapped or any(k.startswith("GIT_") for k in c.env)  # GIT_DIR などで、別の場所に働く
+            or any(o != "-C" and opts[k - 1:k] != ["-C"] for k, o in enumerate(opts))
+            or not git_sure(c) or "$" in path or not os.path.isdir(path)):
+        return False
+    top = git_out(path, "rev-parse", "--show-toplevel")
+    return bool(top) and in_temp(os.path.realpath(top))
+
+
+def check_discard(cmd: str, cwd: str) -> str | None:
+    found = []
+    for c in commands(cmd, cwd, "git"):
+        path, sub, args, _ = git_parts(c)
+        if sub == "branch":
+            force = has_flag(args, "D", "-D") or (has_flag(args, "d", "--delete") and has_flag(args, "f", "--force"))
+            names = positional(args)
+            if force and (c.xargs or not names or not all(AGENT_BRANCH.fullmatch(n) for n in names)):
+                found.append(f"ブランチ {'・'.join(names) or '（読めない）'} を、マージしていなくても消す")
+        elif sub == "checkout" and args[:1] == ["--"] and not discards_in_temp(c):
+            found.append(f"{path} の {'・'.join(args[1:]) or '（読めない）'} の、コミットしていない変更を捨てる")
+    return "。".join(found) or None
+
+
 # ---------- 秘密の場所を読むコマンド ----------
 # cat などで読むと、中身が会話（API に送られる）と会話の記録に入る。読む前に聞く（2026-12-11、PR #21 のレビュー R16）
 
@@ -2476,7 +2533,8 @@ def looks_outward(cmd: str) -> bool:
     return bool(LOOSE.search(flat)) or looks_api_write(flat)
 
 
-LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
+DISCARD = (r"\bgit\b[^;&|\n]*\b(?:branch\b[^;&|\n]*\s(?:-[a-zA-Z]*D|--delete\b[^;&|\n]*\s--force|--force\b[^;&|\n]*\s--delete)\b|checkout\s+--\s)")
+LOOSE_LOCAL = [("rm", r"\brm\s+\S"), ("ブランチや変更を捨てる git", DISCARD), ("git のブランチを切る操作", r"\bgit\b[^;&|\n]*\b(?:switch\b[^;&|\n]*\s(?:-c|-C|--create)|checkout\b[^;&|\n]*\s-[bB])\s"),
                ("brew install", r"\bbrew\s+(?:re)?install\b"), ("gws", r"\bgws\s+\w"), ("hc", r"(?:^|[\s;&|(])hc\s+\w"),
                ("herdr-core hold", r"\bherdr-core\s+hold\b")]
 
@@ -2563,7 +2621,7 @@ def judge(d: dict) -> tuple[str, str, str] | None:
         if pp and pp[0] == "allow":
             return "allow", pp[1], "safe-push"  # auto モードの判断でも止めず、確認の画面も出さない
         asks = [(k, r) for k, r in (("secret-read", check_secret_read(cmd, cwd)), ("git-output", check_git_output(cmd, cwd)), ("brew", check_brew(cmd)), ("plugin", check_plugin(cmd, cwd)), ("skill", check_gh_skill_update(cmd, cwd) or check_copy_skill(cmd, cwd)),
-                                    ("rm", check_rm(cmd, cwd, SessionMade(d.get("transcript_path"), d.get("tool_use_id")))),
+                                    ("rm", check_rm(cmd, cwd, made_by(d))), ("discard", check_discard(cmd, cwd)),
                                     ("push", explain_push(cmd, cwd, skip_temp=True)), ("gh", explain_gh(cmd, cwd)),
                                     ("unreadable", explain_unreadable(cmd, cwd))) if r]
         asks += [("scan", pp[1])] if pp else []
@@ -2591,7 +2649,7 @@ def fail_closed(d: dict) -> bool:
     """settings の ask のルールを外して guard.py だけで聞いている操作か。guard.py が落ちても、これは聞く。"""
     tool = d.get("tool_name") or ""
     cmd = (d.get("tool_input") or {}).get("command", "") if tool == "Bash" else ""
-    return bool(SEND_TOOLS.fullmatch(tool) or looks_outward(cmd))
+    return bool(SEND_TOOLS.fullmatch(tool) or looks_outward(cmd) or re.search(DISCARD, cmd.replace("\\\n", " ")))
 
 
 def main():

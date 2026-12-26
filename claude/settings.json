@@ -72,13 +72,10 @@
     ],
     "ask": [
       "Bash(git reset --hard*)",
-      "Bash(git checkout -- *)",
       "Bash(git restore *)",
       "Bash(git clean*)",
       "Bash(git stash drop*)",
       "Bash(git stash clear*)",
-      "Bash(git branch -D*)",
-      "Bash(git branch --delete --force*)",
       "mcp__claude_ai_Gmail__trash_message",
       "mcp__claude_ai_Gmail__trash_thread",
       "mcp__claude_ai_Google_Drive__share_file",
