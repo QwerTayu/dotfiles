@@ -79,6 +79,23 @@ class Reaper(unittest.TestCase):
         self.assertEqual(self.out.getvalue().count("候補"), 8)
         self.kill.assert_not_called()
 
+    def test_type_after_separator(self):
+        rows = sample(FLAG, "--", "--type=foo")
+        self.assertFalse(rows[42].helper)
+        r.reap(scan=lambda: rows, kill=self.kill, busy=Mock(return_value=None))
+        self.assertIn("候補", self.out.getvalue())
+        self.kill.assert_not_called()
+
+    def test_helper_type_switches(self):
+        for path in (CHROME, "/x/chrome-headless-shell"):
+            for flag in ("-type=renderer", "--type"):
+                with self.subTest(path=path, flag=flag):
+                    rows = sample(FLAG, flag, path=path)
+                    self.assertTrue(rows[42].helper)
+                    self.run_fake(lambda pid=None: rows)
+                    self.kill.assert_not_called()
+                    self.assertEqual(self.out.getvalue(), "")
+
     def test_skip(self):
         for rows in (sample(), sample(FLAG, parent=23), sample("--type=gpu", FLAG),
                      sample(FLAG, elapsed="59:59"), sample(FLAG, path="/bin/sh"),

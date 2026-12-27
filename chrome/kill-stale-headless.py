@@ -90,7 +90,7 @@ def processes(output, read=command):
         if not cmd:
             continue
         path, _, *args = cmd
-        helper = any(arg.startswith("--type=") for arg in args)
+        helper = bool(switch(args, "type"))
         browser = (path.endswith(tuple("/Contents/MacOS/" + b for b in BROWSERS))
                    or os.path.basename(path) == "chrome-headless-shell")
         if not browser and not (helper and re.fullmatch(
