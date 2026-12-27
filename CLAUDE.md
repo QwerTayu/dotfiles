@@ -27,6 +27,7 @@ brew bundle dump --file=homebrew/Brewfile --force   # 現状を Brewfile に書�
 ./macos/macos.sh                             # macOS 設定を反映（Finder/Dock を再起動する）
 python3 -I claude/hooks/guard_test.py        # guard.py を直したら（verify_test.py・asklog_test.py も同じ形）
 python3 -I claude/close_stale_sessions_test.py   # close-stale-sessions.py を直したら
+python3 -I chrome/kill_stale_headless_test.py    # kill-stale-headless.py を直したら
 node --import ./herdr-app/tests/register.mjs --test 'herdr-app/tests/*.test.mjs'   # herdr-app の mod を直したら
 ./test-setup-agent-skills.sh                 # setup-agent-skills.sh を直したら
 cctag/test-cctag-update.sh                   # cctag-update.sh を直したら

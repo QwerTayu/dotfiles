@@ -76,6 +76,7 @@ link karabiner                       .config/karabiner   # フォルダごとリ
 link homebrew/brew-check.sh          .local/bin/brew-check
 link cctag/cctag-update.sh           .local/bin/cctag-update
 link chrome/chrome-window-names.py   .local/bin/chrome-window-names
+link chrome/kill-stale-headless.py .local/bin/kill-stale-headless-chrome   # 親を失った一時プロファイルの Chrome を止める
 link gws/gws.sh                      .local/bin/gws
 link claude/close-stale-sessions.py .local/bin/close-stale-claude   # 1 週間使っていない Herdr の claude を /exit で閉じる（launchd が毎日 5:00）
 link claude/claude.sh                .local/bin/claude   # フォルダの mise.local.toml で Claude Code のアカウントを分ける（claude/readme.md）
@@ -109,6 +110,7 @@ load_agent() {
 
 # launchd のジョブを登録する（brew-check: 毎日 10:00 に Homebrew の更新を通知、
 # chrome-window-names: 30 秒ごとに Chrome のウィンドウへ profile 名を付ける、
+# kill-stale-headless-chrome: 30 分ごとに、親を失って残った Chrome を止める、
 # cctag-spoke: ログインしたときに cctag の Spoke を裏で起動する、
 # cctag-spoke-nutmeg: 同じく NUTMEG の Hub につなぐ 2 つ目の Spoke を起動する、
 # cctag-update: 毎日 4:00 に cctag の main から Spoke を作り直して入れ替える、
