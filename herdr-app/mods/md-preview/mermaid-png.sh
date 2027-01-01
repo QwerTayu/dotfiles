@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mermaid の図を PNG にする（md-preview の mod が呼ぶ）。
 # 使い方: mermaid-png.sh <図の文字のファイル> <書き出す PNG>
-# mermaid-cli は依存が mise の trust policy で止まったので使わず、mermaid.js を Google Chrome の headless で動かす。
+# 作ったときは mermaid-cli が mise の trust policy で止まった（2027-01-01 には入るようになった）ので使わず、mermaid.js を Google Chrome の headless で動かす。
 #   1 回目: 図を SVG にして、DOM から大きさを取る（--dump-dom）
 #   2 回目: その大きさの画面で、透明な背景のまま撮る（--screenshot。2 倍の解像度）
 # mermaid.js は版を決めて npm から 1 度だけ落とし、npm に載っている sha512 で確かめてから使う。

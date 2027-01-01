@@ -509,9 +509,10 @@ git push
   右上に「Copy」のボタンを置く。アプリのコードエディタの部品は、最後の行の下に余白を取って中でスクロールしてしまうので使わない。
   色付けは、ファイルを開いたとき・保存したときと、md-preview のペインにフォーカスが移ったときにする。
   GitHub のアラート（`> [!NOTE]` など 5 種）と `<details>` も、表示の部品が対応していないので mod が描く（アラートのアイコンは `icons/` の自作の SVG）。
-  ` ```mermaid ` のブロックは `mermaid-png.sh` が PNG にして出す。mermaid-cli は依存（chromium-bidi）が mise の trust policy で止まったので使わず、
+  ` ```mermaid ` のブロックは `mermaid-png.sh` が PNG にして出す。作ったときは mermaid-cli が mise の trust policy で止まった（依存の chromium-bidi。2027-01-01 には入るようになった）ので使わず、
   mermaid.js（版を決めて npm から 1 度だけ落とし、sha512 で確かめて `~/.local/share/herdr-md-preview/` に置く）を Google Chrome の headless で動かす。
   Marp のスライドの中の Mermaid は、まだ図にならない。
+  図をファイルに書き出したいときは、mise の mermaid-cli で `mmdc -i 図.mmd -o 図.png`（`.svg`・`.pdf` も可）。
   Herdr アプリの外では、VS Code の拡張機能（`marp-team.marp-vscode`）か、`marp --preview` で見る。
 - 画像と PDF は、Herdr アプリの中で `imgview ファイル`・`pdfview ファイル` で右のペインに開く（コマンドパレットの「Image View」「PDF View」、
   ターミナルのパスを Cmd+クリックして出る `open-choice` の 1 番でも開ける）。
